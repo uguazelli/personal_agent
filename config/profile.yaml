@@ -1,0 +1,33 @@
+# Editable user profile used by triage, drafting, and Jira planning nodes.
+
+user:
+  name: "Alex Rivera"
+  title: "Senior Backend & AI Engineer"
+  summary: >-
+    Experienced Python and distributed systems engineer focused on production
+    API architecture, LangGraph/LLM agent workflows, cloud infrastructure, and
+    developer tooling. Prefers clear, concise, direct communication.
+
+job_preferences:
+  target_roles:
+    - "Senior Python Engineer"
+    - "Senior AI Engineer"
+    - "Staff Backend Engineer"
+    - "ML Platform Engineer"
+  skills:
+    - "Python"
+    - "FastAPI"
+    - "LangGraph"
+    - "PostgreSQL"
+    - "Docker"
+    - "AWS"
+    - "System Design"
+    - "TypeScript"
+  preferred_locations:
+    - "Remote"
+    - "Remote (LATAM / Americas)"
+    - "São Paulo (Hybrid)"
+
+jira:
+  daily_target_hours: 8.0
+  default_project: "PLAT"

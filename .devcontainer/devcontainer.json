@@ -1,0 +1,19 @@
+{
+  "name": "PersonalAgent",
+  "dockerComposeFile": "../docker-compose.yml",
+  "service": "app",
+  "workspaceFolder": "/app",
+  "forwardPorts": [8000],
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "python.defaultInterpreterPath": "/app/.venv/bin/python"
+      },
+      "extensions": [
+        "ms-python.python",
+        "meta.pyrefly",
+        "charliermarsh.ruff"
+      ]
+    }
+  }
+}

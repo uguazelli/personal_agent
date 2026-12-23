@@ -1,0 +1,332 @@
+"""Async runtime orchestrating the compiled supervisor graph and SQLite persistence.
+
+LangGraph concepts taught in this module:
+- **Checkpointing (`AsyncSqliteSaver`)**: Stores graph snapshots keyed by
+  `configurable.thread_id` so conversations and paused approvals survive
+  process restarts.
+- **State Snapshots (`aget_state`)**: Lets the backend inspect current values
+  and pending `task.interrupts` without mutating graph state.
+- **Resuming (`Command(resume=decision)`)**: Feeds the human decision back into
+  the exact `interrupt()` call inside whichever subgraph paused the thread.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from contextlib import AsyncExitStack
+from pathlib import Path
+from typing import Any, Literal
+from uuid import uuid4
+
+import aiosqlite
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import HumanMessage
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from langgraph.types import Command
+
+from src.config.models import get_llm
+from src.config.settings import Settings, get_settings
+from src.graphs.supervisor import build_supervisor_graph
+from src.integrations.mock import MockStore, get_mock_clients
+from src.state import utc_now_iso
+
+ScheduledTask = Literal["email_jobs", "jira_hours"]
+
+_META_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS runs_meta (
+    thread_id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    intent TEXT,
+    status TEXT NOT NULL,
+    assistant_message TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+)
+"""
+
+
+class AgentRunner:
+    """Lifecycle wrapper around the LangGraph supervisor and SQLite checkpointer."""
+
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        mock_store: MockStore | None = None,
+        llm_factory: Callable[[str], BaseChatModel] | None = None,
+    ) -> None:
+        self.settings = settings or get_settings()
+        self.mock_store = mock_store or MockStore(self.settings.mock_state_path)
+        self._llm_factory = llm_factory
+        self._exit_stack: AsyncExitStack | None = None
+        self._checkpointer: AsyncSqliteSaver | None = None
+        self._meta_conn: aiosqlite.Connection | None = None
+        self._graph: Any | None = None
+
+    async def startup(self) -> None:
+        """Open SQLite checkpointer & metadata table and compile the supervisor graph."""
+        if self._graph is not None:
+            return
+
+        db_path = Path(self.settings.sqlite_db_path)
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+
+        exit_stack = AsyncExitStack()
+        try:
+            checkpointer = await exit_stack.enter_async_context(
+                AsyncSqliteSaver.from_conn_string(str(db_path))
+            )
+            meta_conn = await exit_stack.enter_async_context(
+                aiosqlite.connect(str(db_path))
+            )
+            meta_conn.row_factory = aiosqlite.Row
+            await meta_conn.execute("PRAGMA busy_timeout = 5000")
+            await meta_conn.execute(_META_SCHEMA_SQL)
+            await meta_conn.commit()
+        except Exception:
+            await exit_stack.aclose()
+            raise
+
+        email_client, jobs_client, jira_client = get_mock_clients(self.mock_store)
+        llm_factory = self._llm_factory or (
+            lambda role: get_llm(role, settings=self.settings)
+        )
+        self._graph = build_supervisor_graph(
+            email_client=email_client,
+            jobs_client=jobs_client,
+            jira_client=jira_client,
+            checkpointer=checkpointer,
+            llm_factory=llm_factory,
+            settings=self.settings,
+        )
+        self._exit_stack = exit_stack
+        self._checkpointer = checkpointer
+        self._meta_conn = meta_conn
+
+    async def shutdown(self) -> None:
+        """Close SQLite resources cleanly."""
+        exit_stack = self._exit_stack
+        self._exit_stack = None
+        self._checkpointer = None
+        self._meta_conn = None
+        self._graph = None
+        if exit_stack is not None:
+            await exit_stack.aclose()
+
+    def _ensure_started(self) -> None:
+        if self._graph is None or self._meta_conn is None:
+            raise RuntimeError(
+                "AgentRunner is not started. Call `await runner.startup()` first."
+            )
+
+    @staticmethod
+    def _extract_pending_interrupt(snapshot: Any) -> dict[str, Any] | None:
+        """Extract the first pending HITL interrupt payload from a StateSnapshot."""
+        for task in getattr(snapshot, "tasks", ()) or ():
+            interrupts = getattr(task, "interrupts", ()) or ()
+            for intr in interrupts:
+                value = getattr(intr, "value", intr)
+                if isinstance(value, dict):
+                    return value
+                return {"value": value}
+        return None
+
+    async def _upsert_meta(
+        self,
+        *,
+        thread_id: str,
+        source: str,
+        intent: str | None,
+        status: str,
+        assistant_message: str,
+        updated_at: str,
+    ) -> None:
+        assert self._meta_conn is not None
+        await self._meta_conn.execute(
+            """
+            INSERT INTO runs_meta (thread_id, source, intent, status, assistant_message, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(thread_id) DO UPDATE SET
+                source = excluded.source,
+                intent = excluded.intent,
+                status = excluded.status,
+                assistant_message = excluded.assistant_message,
+                updated_at = excluded.updated_at
+            """,
+            (thread_id, source, intent, status, assistant_message, updated_at),
+        )
+        await self._meta_conn.commit()
+
+    async def _fetch_meta(self, thread_id: str) -> dict[str, Any] | None:
+        assert self._meta_conn is not None
+        async with self._meta_conn.execute(
+            "SELECT thread_id, source, intent, status, assistant_message, updated_at "
+            "FROM runs_meta WHERE thread_id = ?",
+            (thread_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return dict(row) if row is not None else None
+
+    def _build_response(
+        self,
+        thread_id: str,
+        snapshot: Any,
+        meta: dict[str, Any] | None = None,
+        *,
+        updated_at: str | None = None,
+    ) -> dict[str, Any]:
+        values = getattr(snapshot, "values", None) or {}
+        pending_interrupt = self._extract_pending_interrupt(snapshot)
+        status = "waiting_approval" if pending_interrupt is not None else "completed"
+
+        assistant_message = str(values.get("assistant_message") or "")
+        if pending_interrupt is not None:
+            # Prefer the current interrupt summary while paused for review.
+            assistant_message = str(
+                pending_interrupt.get("summary")
+                or assistant_message
+                or "Waiting for human approval."
+            )
+        elif not assistant_message and meta:
+            assistant_message = str(meta.get("assistant_message") or "")
+
+        return {
+            "thread_id": thread_id,
+            "status": status,
+            "source": str(values.get("source") or (meta or {}).get("source") or "user"),
+            "intent": values.get("intent") or (meta or {}).get("intent"),
+            "assistant_message": assistant_message,
+            "trace": list(values.get("trace") or []),
+            "pending_interrupt": pending_interrupt,
+            "updated_at": updated_at or (meta or {}).get("updated_at") or utc_now_iso(),
+        }
+
+    async def _start_run_internal(
+        self,
+        *,
+        message: str,
+        thread_id: str | None,
+        source: str,
+        forced_intent: str | None,
+    ) -> dict[str, Any]:
+        self._ensure_started()
+        resolved_thread_id = thread_id or uuid4().hex[:12]
+        config = {"configurable": {"thread_id": resolved_thread_id}}
+
+        initial_state: dict[str, Any] = {
+            "messages": [HumanMessage(content=message)],
+            "source": source,
+            "forced_intent": forced_intent,
+            "assistant_message": "",
+        }
+        await self._graph.ainvoke(initial_state, config=config)
+        snapshot = await self._graph.aget_state(config)
+        now = utc_now_iso()
+        response = self._build_response(resolved_thread_id, snapshot, updated_at=now)
+        await self._upsert_meta(
+            thread_id=resolved_thread_id,
+            source=response["source"],
+            intent=response["intent"],
+            status=response["status"],
+            assistant_message=response["assistant_message"],
+            updated_at=now,
+        )
+        return response
+
+    async def start_run(
+        self,
+        message: str,
+        thread_id: str | None = None,
+        source: str = "user",
+    ) -> dict[str, Any]:
+        """Start (or continue) a supervisor run for a user message."""
+        return await self._start_run_internal(
+            message=message,
+            thread_id=thread_id,
+            source=source,
+            forced_intent=None,
+        )
+
+    async def trigger_scheduled(self, task: ScheduledTask) -> dict[str, Any]:
+        """Launch a scheduled workflow bypassing LLM intent classification."""
+        if task not in ("email_jobs", "jira_hours"):
+            raise ValueError(
+                f"Unsupported scheduled task '{task}'. Expected 'email_jobs' or 'jira_hours'."
+            )
+        prompt = (
+            "Scheduled run: triage unread emails and review matching jobs."
+            if task == "email_jobs"
+            else "Scheduled run: propose daily Jira worklogs."
+        )
+        return await self._start_run_internal(
+            message=prompt,
+            thread_id=None,
+            source="scheduler",
+            forced_intent=task,
+        )
+
+    async def resume_run(self, thread_id: str, decision: dict[str, Any]) -> dict[str, Any]:
+        """Resume a paused HITL run with `Command(resume=decision)`.
+
+        Raises:
+            KeyError: If `thread_id` does not exist.
+            ValueError: If the thread exists but has no pending interrupt.
+        """
+        self._ensure_started()
+        meta = await self._fetch_meta(thread_id)
+        config = {"configurable": {"thread_id": thread_id}}
+        snapshot = await self._graph.aget_state(config)
+        values = getattr(snapshot, "values", None) or {}
+
+        if meta is None and not values:
+            raise KeyError(f"Unknown run thread_id: '{thread_id}'.")
+
+        pending_interrupt = self._extract_pending_interrupt(snapshot)
+        if pending_interrupt is None:
+            raise ValueError(f"Run '{thread_id}' is not waiting for approval.")
+
+        await self._graph.ainvoke(Command(resume=decision), config=config)
+        updated_snapshot = await self._graph.aget_state(config)
+        now = utc_now_iso()
+        response = self._build_response(
+            thread_id,
+            updated_snapshot,
+            meta=meta,
+            updated_at=now,
+        )
+        await self._upsert_meta(
+            thread_id=thread_id,
+            source=response["source"],
+            intent=response["intent"],
+            status=response["status"],
+            assistant_message=response["assistant_message"],
+            updated_at=now,
+        )
+        return response
+
+    async def list_runs(self) -> list[dict[str, Any]]:
+        """List recorded runs ordered by most recently updated first."""
+        self._ensure_started()
+        assert self._meta_conn is not None
+        async with self._meta_conn.execute(
+            "SELECT thread_id, source, intent, status, assistant_message, updated_at "
+            "FROM runs_meta ORDER BY updated_at DESC"
+        ) as cursor:
+            rows = [dict(row) for row in await cursor.fetchall()]
+
+        runs: list[dict[str, Any]] = []
+        for meta in rows:
+            thread_id = meta["thread_id"]
+            config = {"configurable": {"thread_id": thread_id}}
+            snapshot = await self._graph.aget_state(config)
+            runs.append(self._build_response(thread_id, snapshot, meta=meta))
+        return runs
+
+    async def get_run(self, thread_id: str) -> dict[str, Any] | None:
+        """Fetch a single run's full state, trace, and pending interrupt (or None)."""
+        self._ensure_started()
+        meta = await self._fetch_meta(thread_id)
+        config = {"configurable": {"thread_id": thread_id}}
+        snapshot = await self._graph.aget_state(config)
+        values = getattr(snapshot, "values", None) or {}
+        if meta is None and not values:
+            return None
+        return self._build_response(thread_id, snapshot, meta=meta)

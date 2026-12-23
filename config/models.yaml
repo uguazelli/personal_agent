@@ -1,0 +1,39 @@
+# Per-role LLM routing configuration.
+# Change provider/model here to swap models without editing Python code.
+# Supported providers:
+#   - openrouter (default; uses OPENROUTER_API_KEY)
+#   - gemini     (optional extra: `uv sync --extra gemini`)
+#   - anthropic  (optional extra: `uv sync --extra anthropic`)
+#   - openai     (uses OPENAI_API_KEY)
+#   - ollama     (optional extra: `uv sync --extra ollama`)
+
+roles:
+  supervisor:
+    provider: openrouter
+    model: openai/gpt-4o-mini
+    temperature: 0.0
+    max_tokens: 512
+
+  triage:
+    provider: openrouter
+    model: openai/gpt-4o-mini
+    temperature: 0.0
+    max_tokens: 1024
+
+  writer:
+    provider: openrouter
+    model: anthropic/claude-3.5-sonnet
+    temperature: 0.3
+    max_tokens: 1500
+
+  jira_planner:
+    provider: openrouter
+    model: openai/gpt-4o-mini
+    temperature: 0.0
+    max_tokens: 1024
+
+  chat:
+    provider: openrouter
+    model: openai/gpt-4o-mini
+    temperature: 0.3
+    max_tokens: 1024

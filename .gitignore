@@ -1,0 +1,30 @@
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+
+# Virtual environments & packaging
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Runtime state & SQLite checkpoints
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Python / tooling caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# OS / editor artifacts
+.DS_Store
+.vscode/
+.idea/
