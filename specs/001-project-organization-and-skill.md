@@ -1,126 +1,175 @@
-# Spec 001: Project Organization & Evolving Architecture Skill
+# Spec 001: Project Organization, Function Structure & Evolving Standard Skill
 
-- **Status:** `draft`
+- **Status:** `implemented`
 - **Date:** 2026-12-23
-- **Skill Impact:** `create skills/agent-project-standard/SKILL.md` (initial baseline capturing this repository's standard layout, Docker-only workflow, spec workflow, and LangGraph conventions)
+- **Skill Impact:** `create skills/LangGraph-init/SKILL.md` (`v1.0.0` baseline capturing Python 3.11, `uv`, Docker Compose zero-local-installs, Pyrefly/Dev Container config, folder/function layout, anti-overengineering rules, and spec workflow)
+
+---
 
 ## 1. Context & Problem
-Right now the repository works well, but a few top-level `src/` modules (`state.py`, `runner.py`, `scheduler.py`) sit loosely next to packages (`config/`, `graphs/`, `integrations/`, `api/`), docs are split between the root (`LEARNING_GUIDE.md`) and `src/integrations/README.md`, and `tests/` is flat.
+After reviewing our current codebase (`3,375` lines across `src/` and `tests/`) against modern Python, FastAPI, and official LangGraph best practices, four concrete readability issues stand out:
 
-Additionally, we want new future projects to start from the **same clean, Docker-only, spec-driven architecture**—and we want that reusable standard to **evolve automatically** alongside this repository as we learn and refine patterns.
+1. **Giant nested closures in subgraphs**:
+   - `email_jobs_graph.py` (`444` lines) and `jira_graph.py` (`360` lines) put all 5 node functions *inside* a single 250–340 line `build_*_graph()` function. You have to scroll hundreds of lines to see the graph's nodes and edges, and you cannot import or unit-test individual nodes directly.
+2. **Mixed responsibilities in `state.py` (`230` lines)**:
+   - `state.py` currently holds LangGraph state schemas, YAML profile loading (`load_profile`, `get_daily_jira_target_hours`), and LLM structured-output invocation (`invoke_structured`).
+   - `_dump_item()` is duplicated in both subgraph files.
+3. **Generic `src` package name & scattered docs**:
+   - Importing `from src.config...` uses `src` as a Python package name instead of a named package (official LangGraph & FastAPI layouts use a named package like `personal_agent/`).
+   - Docs are split between root `LEARNING_GUIDE.md` and `src/integrations/README.md`, and there is no root `README.md`.
+4. **No reusable project-standard skill yet**:
+   - We want future projects to start from this exact clean, Docker-only, spec-driven standard—and evolve the skill automatically as this repo improves.
 
-## 2. Goals
-1. Reorganize folders cleanly by responsibility with minimal nesting (easy to navigate while learning).
-2. Centralize human-readable documentation under `docs/` and add a concise root `README.md`.
-3. Create a version-controlled, reusable skill at `skills/agent-project-standard/SKILL.md` documenting the standard architecture, folder layout, Docker-only setup, Pyrefly/Dev Container setup, spec workflow, and LangGraph patterns.
-4. Keep `AGENTS.md` enforcing that the skill is updated whenever architecture/layout conventions change.
-5. Keep all existing functionality, Docker Compose setup, FastAPI routes, and all 19 tests passing without behavior changes.
+---
 
-## 3. Non-Goals
-- Adding new agent capabilities (Gmail API, Jira Cloud API, new subgraphs).
-- Changing `docker-compose.yml` service names, port mappings, or volume names.
-- Introducing heavy Python packaging/build complexity (keep `[tool.uv] package = false`).
+## 2. Design Principles (Anti-Overengineering Rules)
+Because **you are the one reading and learning from this code**, every organizational choice must earn its keep:
 
-## 4. Proposed Folder Structure
+1. **Flat is better than nested**: Never create a folder for a single file (e.g., keep `scheduler.py` as one file and keep `tests/` flat until it grows past ~10 files).
+2. **No Java-style boilerplate layers**: No `services/`, `repositories/`, `controllers/`, or `crud/` folders that just pass calls through.
+3. **Separate LangGraph wiring from node logic (when a graph is non-trivial)**:
+   - Small graphs (`supervisor.py`, ~170 lines) stay in **one file**.
+   - Larger subgraphs (`email_jobs`, `jira`) split into just **two files**:
+     - `nodes.py`: Pydantic output models + **top-level** node functions (no giant nested closures).
+     - `graph.py`: ~30–50 lines of `StateGraph` wiring (`add_node`, `add_edge`, `add_conditional_edges`, `compile`) so the entire workflow fits on **one screen**.
+4. **Top-level functions with explicit dependencies**: Instead of nesting 5 closures inside `build_*_graph()`, define normal top-level node functions and bind dependencies cleanly with `functools.partial` (or a small typed `Deps` dataclass).
+5. **Single clear home for every concern**:
+   - Config, profile loading, and LLM helpers live in `config/`.
+   - Pure state schemas and reducers live in `state.py`.
+   - External API `Protocol`s and mock/real adapters live in `integrations/`.
+
+---
+
+## 3. Goals
+1. Rename the Python package from bare `src/` to a named package `personal_agent/` (matching official LangGraph `my_agent/` and FastAPI `app/` conventions while staying 1 folder shallower than `src/personal_agent/`).
+2. Refactor `email_jobs` and `jira` subgraphs into clean 2-file packages (`nodes.py` + `graph.py`) with top-level node functions and one-screen `graph.py` wiring; remove duplicate `_dump_item()`.
+3. Slim `state.py` down to pure LangGraph state schemas + trace reducer by moving profile loading to `config/profile.py` (or `config/settings.py`) and `invoke_structured` to `config/models.py`.
+4. Keep `scheduler.py`, `runner.py`, `api/app.py`, `supervisor.py`, and `tests/` **flat and simple** (no unnecessary subfolders).
+5. Centralize docs under `docs/` (`LEARNING_GUIDE.md`, `integrations.md`) and add a concise root `README.md`.
+6. Create the living standard skill at `skills/LangGraph-init/SKILL.md` (`v1.0.0`) documenting these exact layout, function, Docker, and spec rules.
+7. Update `AGENTS.md`, `Dockerfile`, `docker-compose.yml`, and `pyproject.toml` to match, with all 19 tests and `ruff` passing inside Docker.
+
+---
+
+## 4. Non-Goals
+- Adding new agent features (real Gmail/Jira APIs, new subgraphs, or new UI screens).
+- Splitting `api/app.py` (235 lines) into multiple routers — it is already readable as a single file.
+- Splitting `tests/` into nested `unit/` / `integration/` / `api/` folders (4 files are easier to scan flat).
+- Adding `langgraph.json` right now (easy to add later if/when you want LangGraph Studio; the `personal_agent/` layout is already 100% compatible with it).
+
+---
+
+## 5. Proposed Folder & Function Structure
 
 ```text
 PersonalAgent/
-├── AGENTS.md                         # Rules for coding agents (Docker, specs, living skill)
-├── README.md                         # Quick-start, links to docs/ & specs/
+├── AGENTS.md                         # Coding-agent rules (Docker-only, specs, living skill)
+├── README.md                         # Quick-start + links to docs/ and specs/
 ├── Dockerfile
 ├── docker-compose.yml
-├── pyproject.toml                    # Deps, pytest, ruff, pyrefly config
+├── pyproject.toml                    # Dependencies, pytest, ruff, pyrefly
 ├── uv.lock
 ├── .env.example
 ├── .dockerignore
 ├── .gitignore
 ├── .devcontainer/
-│   └── devcontainer.json             # Optional Docker-backed VS Code Dev Container
-├── config/
-│   ├── models.yaml                   # Per-role LLM routing (OpenRouter default)
+│   └── devcontainer.json             # Optional VS Code Dev Container
+├── config/                           # Declarative YAML config (no Python code)
+│   ├── models.yaml                   # Per-role OpenRouter model routing
 │   └── profile.yaml                  # User profile & Jira target hours
-├── docs/
+├── docs/                             # Human documentation
 │   ├── LEARNING_GUIDE.md             # Moved from repo root
 │   └── integrations.md               # Moved from src/integrations/README.md
-├── specs/
-│   ├── TEMPLATE.md                   # Reusable feature spec template
+├── specs/                            # Spec-driven development history
+│   ├── TEMPLATE.md
 │   └── 001-project-organization-and-skill.md
-├── skills/
-│   └── agent-project-standard/
-│       └── SKILL.md                  # Reusable project-standard skill (evolves with repo)
-├── src/
+├── skills/                           # Reusable agent skills (evolve with repo)
+│   └── LangGraph-init/
+│       └── SKILL.md
+├── personal_agent/                   # Main Python package (flat, readable imports)
 │   ├── __init__.py
-│   ├── config/                       # Settings & multi-model LLM factory
+│   ├── state.py                      # Pure LangGraph TypedDict states + trace reducer (~90 lines)
+│   ├── runner.py                     # Async SQLite checkpointer + AgentRunner
+│   ├── scheduler.py                  # APScheduler weekday cron jobs (1 file — no extra folder)
+│   ├── config/
 │   │   ├── __init__.py
-│   │   ├── models.py
-│   │   └── settings.py
-│   ├── agent/                        # Core LangGraph agent runtime & graphs
+│   │   ├── settings.py               # Typed .env settings + profile YAML loader
+│   │   └── models.py                 # Role-based LLM factory + invoke_structured helper
+│   ├── integrations/
 │   │   ├── __init__.py
-│   │   ├── state.py                  # Moved from src/state.py
-│   │   ├── runner.py                 # Moved from src/runner.py
-│   │   └── graphs/                   # Moved from src/graphs/
+│   │   ├── base.py                   # Domain Pydantic models + @runtime_checkable Protocols
+│   │   └── mock.py                   # Stateful JSON MockStore + mock clients
+│   ├── graphs/
+│   │   ├── __init__.py               # Exports build_supervisor_graph, build_email_jobs_graph, build_jira_graph
+│   │   ├── supervisor.py             # Small router graph (stays 1 file)
+│   │   ├── email_jobs/               # 2-file subgraph (444 lines split cleanly)
+│   │   │   ├── __init__.py
+│   │   │   ├── nodes.py              # Schemas + top-level node functions
+│   │   │   └── graph.py              # ~40-line StateGraph wiring (fits on one screen)
+│   │   └── jira/                     # 2-file subgraph (360 lines split cleanly)
 │   │       ├── __init__.py
-│   │       ├── supervisor.py
-│   │       ├── email_jobs_graph.py
-│   │       └── jira_graph.py
-│   ├── integrations/                 # External API Protocols & mock/real adapters
-│   │   ├── __init__.py
-│   │   ├── base.py
-│   │   └── mock.py
-│   ├── scheduler/                    # Background cron orchestration
-│   │   ├── __init__.py
-│   │   └── jobs.py                   # Moved from src/scheduler.py
-│   └── api/                          # FastAPI HTTP layer & lightweight UI
+│   │       ├── nodes.py              # Schemas + validation guardrail + top-level node functions
+│   │       └── graph.py              # ~40-line StateGraph wiring (fits on one screen)
+│   └── api/
 │       ├── __init__.py
-│       ├── app.py
+│       ├── app.py                    # FastAPI app + routes (1 file — no empty router layers)
 │       └── static/
-│           └── index.html
-└── tests/
+│           └── index.html            # Single-file approval & trace dashboard
+└── tests/                            # Flat test folder (easy to scan)
     ├── __init__.py
-    ├── unit/
-    │   ├── __init__.py
-    │   ├── test_models.py            # Moved from tests/test_models.py
-    │   └── test_mock_integrations.py # Moved from tests/test_mock_integrations.py
-    ├── agent/
-    │   ├── __init__.py
-    │   └── test_graphs.py            # Moved from tests/test_graphs.py
-    └── api/
-        ├── __init__.py
-        └── test_api.py               # Moved from tests/test_api.py
+    ├── test_models.py
+    ├── test_mock_integrations.py
+    ├── test_graphs.py
+    └── test_api.py
 ```
 
-## 5. Implementation Notes
-- Update imports in `src/` and `tests/` for the moved modules:
-  - `src.state` → `src.agent.state`
-  - `src.runner` → `src.agent.runner`
-  - `src.graphs.*` → `src.agent.graphs.*`
-  - `src.scheduler` → `src.scheduler.jobs` (re-export `AgentScheduler` in `src/scheduler/__init__.py`)
-- Update internal doc links in `AGENTS.md`, `docs/LEARNING_GUIDE.md`, and `docs/integrations.md`.
-- Keep `Dockerfile` and `docker-compose.yml` entrypoint unchanged (`uvicorn src.api.app:app`).
-- Create `skills/agent-project-standard/SKILL.md` with clear YAML frontmatter (`name`, `description`), bootstrap instructions for new projects, the standard tree above, and a concise **Changelog / Evolution** section starting at `v1.0.0`.
-- Also make the skill easy to use globally if desired (document optional symlink to `~/.agents/skills/agent-project-standard`).
-
-## 6. Acceptance Criteria
-- [ ] All files moved to the structure in Section 4 with zero orphaned old files.
-- [ ] `README.md` exists at the repo root with Docker Compose quick start and links to `AGENTS.md`, `docs/`, and `specs/`.
-- [ ] `skills/agent-project-standard/SKILL.md` exists with valid frontmatter, architecture blueprint, Docker-only setup, Pyrefly/Dev Container pattern, spec workflow, and `v1.0.0` changelog entry.
-- [ ] `AGENTS.md` repository map matches the new layout.
-- [ ] `docker compose run --rm app ruff check src tests` passes with zero errors.
-- [ ] `docker compose run --rm app pytest -v` passes all 19 tests with zero warnings.
-- [ ] Live smoke check (`GET /api/models` and `GET /api/mock-state`) returns HTTP 200.
-- [ ] Host workspace stays free of `.venv`, `.pytest_cache`, `.ruff_cache`, `data/`, and `__pycache__`.
-
-## 7. Verification Plan
-```bash
-docker compose build
-docker compose run --rm app ruff check src tests
-docker compose run --rm app pytest -v
-docker compose up -d
-curl -sf http://127.0.0.1:8000/api/models
-curl -sf http://127.0.0.1:8000/api/mock-state
-docker compose down
+### How Functions Will Be Organized Inside Subgraphs
+Before (hard to read — 340 lines indented inside one function):
+```python
+def build_email_jobs_graph(email_client, jobs_client, llm_factory):
+    async def fetch_items(state): ...       # 40 lines nested
+    async def triage_and_score(state): ...  # 90 lines nested
+    async def draft_actions(state): ...     # 80 lines nested
+    async def human_review(state): ...      # 30 lines nested
+    async def execute_actions(state): ...   # 70 lines nested
+    graph = StateGraph(EmailJobsState)
+    ...
 ```
 
-## 8. Skill Evolution Checklist
-- [x] Defines `skills/agent-project-standard/SKILL.md` as the baseline living standard (`v1.0.0`)
-- [ ] Update `AGENTS.md` repository map once reorganization lands
+After (scannable in seconds):
+- `personal_agent/graphs/email_jobs/nodes.py`: clean top-level functions (`fetch_items`, `triage_and_score`, `draft_actions`, `human_review`, `execute_actions`) with explicit parameters (e.g., `state` + `deps: EmailJobsDeps`), plus their Pydantic output schemas.
+- `personal_agent/graphs/email_jobs/graph.py`: ~35 lines binding `functools.partial(node_fn, deps=deps)` into `StateGraph`, adding edges and conditional routes, and compiling.
+
+---
+
+## 6. Infrastructure & Config Updates
+- `Dockerfile`: `COPY personal_agent/ ./personal_agent/` and `CMD ["uvicorn", "personal_agent.api.app:app", ...]`
+- `docker-compose.yml`: bind-mount `./personal_agent:/app/personal_agent` and update reload command to `personal_agent.api.app:app`.
+- `AGENTS.md`: update commands (`ruff check personal_agent tests`) and the Repository Map.
+- `pyproject.toml`: keep `pythonpath = ["."]`, `search-path = ["."]`; update any `src` references if present.
+- `skills/LangGraph-init/SKILL.md`: create the living skill (`v1.0.0`) capturing this exact structure, anti-overengineering rules, Docker-only workflow, Pyrefly/Dev Container setup, and spec workflow.
+
+---
+
+## 7. Acceptance Criteria
+- [x] Codebase reorganized to the exact tree in Section 5 with zero leftover `src/` files.
+- [x] `email_jobs` and `jira` subgraphs use top-level node functions in `nodes.py` and one-screen wiring in `graph.py` (no giant nested closures, no duplicated `_dump_item()`).
+- [x] `personal_agent/state.py` contains only state schemas and trace reducer helpers.
+- [x] `README.md` exists at repo root; docs live under `docs/`.
+- [x] `skills/LangGraph-init/SKILL.md` exists with valid YAML frontmatter, bootstrap guide, anti-overengineering rules, and `v1.0.0` changelog.
+- [x] `AGENTS.md` updated to match the new package name and layout.
+- [x] `docker compose build` succeeds cleanly.
+- [x] `docker compose run --rm app ruff check personal_agent tests` passes with zero errors.
+- [x] `docker compose run --rm app pytest -v` passes all tests with zero warnings.
+- [x] Live smoke check (`GET /api/models`) returns HTTP 200.
+- [x] Host workspace stays free of `.venv`, `.pytest_cache`, `.ruff_cache`, `data/`, and `__pycache__`.
+
+## 8. Verification Results
+- `docker compose build` → `Image personalagent-app Built 2.8s` (exit 0)
+- `docker compose run --rm app ruff check personal_agent tests` → `All checks passed!` (exit 0)
+- `docker compose run --rm app pytest -v` → `19 passed in 2.52s` (zero warnings, exit 0)
+- Live Docker HTTP check → `GET http://127.0.0.1:8000/api/models` returned `HTTP 200` with all 5 roles, scheduler status, and boolean `api_keys_configured` (`openrouter: true`, no secrets leaked). Container stopped and removed cleanly with `docker compose down`.
+
+## 9. Skill Evolution Checklist
+- [x] Created `skills/LangGraph-init/SKILL.md` (`v1.0.0`) as the living standard
+- [x] Updated `AGENTS.md` repository map and lint command

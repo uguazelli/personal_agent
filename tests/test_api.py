@@ -6,10 +6,10 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from src.api.app import create_app
-from src.config.settings import Settings
-from src.integrations.mock import MockStore
-from src.runner import AgentRunner
+from personal_agent.api.app import create_app
+from personal_agent.config.settings import Settings
+from personal_agent.integrations.mock import MockStore
+from personal_agent.runner import AgentRunner
 from tests.test_graphs import _make_llm_factory
 
 

@@ -1,0 +1,162 @@
+---
+name: LangGraph-init
+description: >-
+  Bootstrap or evolve a Python 3.11 + LangGraph + FastAPI + Docker Compose agent
+  project using this standard architecture: zero local installs (uv inside
+  Docker), spec-driven development, AGENTS.md, role-based OpenRouter routing,
+  HITL interrupt() approvals, mock-first Protocol adapters, and readable
+  anti-overengineering folder/function organization.
+---
+
+# LangGraph-init — Standard Agent Project Architecture
+
+Use this skill when starting a new LangGraph agent project or checking whether
+an existing project follows the evolving standard.
+
+> **Living Skill Rule:** Whenever a project change modifies the folder layout,
+> Python/uv/Docker setup, Pyrefly/Dev Container config, LangGraph patterns, or
+> spec workflow, update this `SKILL.md` and bump the Changelog section in the
+> same commit.
+
+---
+
+## 1. Tech Stack Baseline
+- **Python:** `3.11` (`python:3.11-slim` base image, `requires-python = ">=3.11"`)
+- **Package Manager:** `uv` (`ghcr.io/astral-sh/uv:latest` inside Docker; `uv.lock` committed for frozen builds; `[tool.uv] package = false`)
+- **Agent Framework:** `langgraph`, `langgraph-checkpoint-sqlite`, `aiosqlite`, `langchain-core`, `langchain-openai`
+- **Multi-Model Routing:** **OpenRouter** by default (`ChatOpenAI(base_url="https://openrouter.ai/api/v1")`), configured declaratively per role in `config/models.yaml`, with optional extras (`gemini`, `anthropic`, `ollama`) loaded lazily
+- **Web & Scheduler:** `fastapi`, `uvicorn[standard]`, `apscheduler<4`, single-file vanilla HTML/CSS/JS dashboard (`api/static/index.html`)
+- **Config & Validation:** `pydantic`, `pydantic-settings`, `pyyaml`, `python-dotenv`
+- **Quality & Testing (dev group):** `pytest`, `pytest-asyncio`, `httpx`, `ruff`
+
+---
+
+## 2. Standard Repository Layout (Flat & Readable)
+
+```text
+<ProjectName>/
+├── AGENTS.md                         # Rules for coding agents (Docker, specs, living skill)
+├── README.md                         # Quick-start & links to docs/, specs/, skills/
+├── Dockerfile                        # python:3.11-slim + uv frozen install
+├── docker-compose.yml                # Named data volume, /tmp caches, --reload
+├── pyproject.toml                    # Dependencies, pytest, ruff, pyrefly config
+├── uv.lock
+├── .env.example                      # Documented env vars (never commit .env)
+├── .dockerignore
+├── .gitignore
+├── .devcontainer/
+│   └── devcontainer.json             # Optional Docker-backed VS Code Dev Container
+├── config/                           # Declarative YAML config (no Python code)
+│   ├── models.yaml                   # Per-role LLM routing
+│   └── profile.yaml                  # User/domain preferences
+├── docs/                             # Human documentation
+│   ├── LEARNING_GUIDE.md
+│   └── integrations.md
+├── specs/                            # Spec-driven feature history
+│   ├── TEMPLATE.md
+│   └── 001-<slug>.md
+├── skills/
+│   └── LangGraph-init/
+│       └── SKILL.md                  # This living standard
+├── <package_name>/                   # Named Python package (NOT bare src/)
+│   ├── __init__.py
+│   ├── state.py                      # Pure TypedDict states + Annotated reducers + helpers
+│   ├── runner.py                     # Async SQLite checkpointer + execution wrapper
+│   ├── scheduler.py                  # APScheduler cron triggers (1 file)
+│   ├── config/
+│   │   ├── __init__.py
+│   │   ├── settings.py               # BaseSettings (.env) + YAML profile loader
+│   │   └── models.py                 # Role-based get_llm(role) + invoke_structured()
+│   ├── integrations/
+│   │   ├── __init__.py
+│   │   ├── base.py                   # Domain Pydantic models + @runtime_checkable Protocols
+│   │   └── mock.py                   # Stateful JSON MockStore + mock adapters
+│   ├── graphs/
+│   │   ├── __init__.py
+│   │   ├── supervisor.py             # Small router graph (stays 1 file)
+│   │   └── <workflow>/               # Non-trivial subgraph (2 files)
+│   │       ├── __init__.py
+│   │       ├── nodes.py              # Deps dataclass, output schemas, top-level nodes
+│   │       └── graph.py              # ~35-50 lines of StateGraph wiring (one screen)
+│   └── api/
+│       ├── __init__.py
+│       ├── app.py                    # FastAPI factory create_app() + module-level app
+│       └── static/
+│           └── index.html            # Zero-build approval & trace dashboard
+└── tests/                            # Flat test folder (easy to scan)
+    ├── __init__.py
+    ├── test_models.py
+    ├── test_mock_integrations.py
+    ├── test_graphs.py
+    └── test_api.py
+```
+
+---
+
+## 3. Anti-Overengineering Rules
+1. **Flat is better than nested:** never create a folder for a single file (keep `scheduler.py` and `api/app.py` as single files; keep `tests/` flat until it exceeds ~10 files).
+2. **No Java-style boilerplate layers:** avoid empty `services/`, `repositories/`, `controllers/`, or `crud/` folders.
+3. **Separate graph wiring from node logic only when a graph gets large:**
+   - Small router graphs (`supervisor.py`) stay in 1 file.
+   - Multi-step subgraphs split into just 2 files:
+     - `nodes.py`: frozen `Deps` dataclass + Pydantic output schemas + **top-level** node functions taking `(state, *, deps)`.
+     - `graph.py`: ~35–50 lines binding `functools.partial(node_fn, deps=deps)` into `StateGraph`, adding edges, and compiling.
+4. **One clear home per concern:** settings/profile YAML in `config/settings.py`, LLM factory & `invoke_structured` in `config/models.py`, pure `TypedDict` state & reducers in `state.py`.
+
+---
+
+## 4. Docker-Only Workflow (Zero Local Installs)
+Never create `.venv` or leave `.pytest_cache` / `.ruff_cache` / `__pycache__` on the host machine.
+
+Key `Dockerfile` pattern:
+- Base: `python:3.11-slim`
+- Copy `uv` from `ghcr.io/astral-sh/uv:latest`
+- Env: `PYTHONDONTWRITEBYTECODE=1`, `PYTHONUNBUFFERED=1`, `UV_LINK_MODE=copy`, `PATH="/app/.venv/bin:$PATH"`
+- Layer-cache deps: `COPY pyproject.toml uv.lock ./` then `RUN uv sync --frozen --dev --no-install-project`
+- Run `uvicorn <package_name>.api.app:app --host 0.0.0.0 --port 8000`
+
+Key `docker-compose.yml` pattern:
+- `env_file: [{ path: .env, required: false }]`
+- Redirect caches inside container: `PYTEST_ADDOPTS="-o cache_dir=/tmp/pytest_cache"`, `RUFF_CACHE_DIR="/tmp/ruff_cache"`
+- Bind-mount `./<package_name>`, `./config`, `./tests` for fast reload & test runs
+- Persist SQLite checkpoints and mock state in a named Docker volume (`agent_data:/app/data`)
+
+Host IDE ergonomics (zero local installs):
+- `pyproject.toml` `[tool.pyrefly]`: `search-path = ["."]` + `ignore-missing-imports` for third-party modules installed inside Docker.
+- `pyproject.toml` `[tool.pytest.ini_options]`: `asyncio_mode = "auto"`, `asyncio_default_fixture_loop_scope = "function"`, `pythonpath = ["."]`.
+- `.vscode/settings.json` (gitignored): fallback Pylance overrides for host editing.
+- `.devcontainer/devcontainer.json`: attaches VS Code directly to `docker-compose.yml` (`python.defaultInterpreterPath: "/app/.venv/bin/python"`) with Python, Pyrefly, and Ruff extensions.
+
+Standard commands:
+```bash
+docker compose build
+docker compose up --build
+docker compose run --rm app ruff check <package_name> tests
+docker compose run --rm app pytest -v
+```
+
+---
+
+## 5. LangGraph & Safety Conventions
+- **State & Reducers:** use `TypedDict(total=False)` with `Annotated[list[AnyMessage], add_messages]` and a deduplicating append-only `trace` reducer so subgraphs never double-log shared entries.
+- **Role-Based LLM Routing:** always resolve models via `get_llm(role)` + `config/models.yaml`; never hardcode model names inside nodes.
+- **Structured Outputs + Stubs:** use `invoke_structured(llm, Schema, messages)` so production models use `.with_structured_output()` and unit-test stubs fall back cleanly to JSON.
+- **Mock-First Protocols:** place external clients behind `@runtime_checkable` `Protocol` interfaces in `integrations/base.py` with JSON-backed mock adapters in `integrations/mock.py`.
+- **HITL by Default:** every external write action must pause at LangGraph `interrupt(payload)` with a deterministic validation guardrail before review and execute only approved items after `Command(resume=decision)`.
+- **Deterministic Tests:** inject stub LLMs and `tmp_path` SQLite/MockStore so `pytest` never makes network calls or requires API keys.
+- **Secrets:** never commit `.env` or return API keys in API responses/UI/logs (only booleans like `api_keys_configured`).
+
+---
+
+## 6. Spec-Driven Development Workflow
+1. Create a feature branch (e.g., `feat/NNN-<short-slug>`).
+2. Draft `specs/NNN-<short-slug>.md` from `specs/TEMPLATE.md` (`Status: draft`).
+3. Align with the user on goals, non-goals, layout/API changes, and skill impact.
+4. Implement strictly within the approved spec scope.
+5. Verify in Docker (`docker compose build`, `ruff check`, `pytest -v`, smoke check).
+6. Update the spec to `Status: implemented` with verification results and update this skill + `AGENTS.md` if conventions changed.
+
+---
+
+## 7. Changelog / Evolution
+- **v1.0.0 (2026-12-23) — Spec 001:** Initial baseline established in `PersonalAgent`: Python 3.11, `uv`, Docker Compose zero-local-install setup, Pyrefly + Dev Container config, named package layout (`personal_agent/`), 2-file subgraph pattern (`nodes.py` + `graph.py`), pure `state.py`, role-based OpenRouter routing, mock-first `Protocol`s, HITL `interrupt()`, `AGENTS.md`, and spec-driven workflow.

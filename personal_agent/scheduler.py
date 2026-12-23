@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from src.config.settings import Settings, get_settings
+from personal_agent.config.settings import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 

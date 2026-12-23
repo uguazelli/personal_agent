@@ -22,17 +22,12 @@ from langchain_core.messages import AIMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
-from src.config.models import get_llm
-from src.config.settings import Settings, get_settings
-from src.graphs.email_jobs_graph import build_email_jobs_graph
-from src.graphs.jira_graph import build_jira_graph
-from src.integrations.base import EmailClient, JiraClient, JobsClient
-from src.state import (
-    AgentState,
-    invoke_structured,
-    make_trace_entry,
-    safe_model_label,
-)
+from personal_agent.config.models import get_llm, invoke_structured, safe_model_label
+from personal_agent.config.settings import Settings, get_settings
+from personal_agent.graphs.email_jobs import build_email_jobs_graph
+from personal_agent.graphs.jira import build_jira_graph
+from personal_agent.integrations.base import EmailClient, JiraClient, JobsClient
+from personal_agent.state import AgentState, make_trace_entry
 
 IntentLiteral = Literal["email_jobs", "jira_hours", "direct_chat"]
 
@@ -126,9 +121,7 @@ def build_supervisor_graph(
         model_label = safe_model_label("chat", active_settings.models_config_path)
         llm = resolve_llm("chat")
         prompt_messages = [
-            SystemMessage(
-                content="You are a concise, helpful personal assistant."
-            ),
+            SystemMessage(content="You are a concise, helpful personal assistant."),
             *(state.get("messages") or []),
         ]
         response = await llm.ainvoke(prompt_messages)

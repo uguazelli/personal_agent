@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from src.integrations.base import (
+from personal_agent.integrations.base import (
     EmailClient,
     EmailDraft,
     JiraClient,
     JiraWorklogEntry,
     JobsClient,
 )
-from src.integrations.mock import MockStore, get_mock_clients
+from personal_agent.integrations.mock import MockStore, get_mock_clients
 
 
 def test_mock_store_seed_data(tmp_path: Path) -> None:
@@ -82,7 +82,7 @@ def test_mock_jobs_client_crud_and_action_log(tmp_path: Path) -> None:
     job = jobs[0]
     assert job.applied is False
 
-    from src.integrations.base import JobApplicationDraft
+    from personal_agent.integrations.base import JobApplicationDraft
 
     app_draft = JobApplicationDraft(
         job_id=job.id,

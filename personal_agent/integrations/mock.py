@@ -16,8 +16,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from src.config.settings import get_settings
-from src.integrations.base import (
+from personal_agent.config.settings import get_settings
+from personal_agent.integrations.base import (
     EmailDraft,
     EmailMessage,
     JiraIssue,

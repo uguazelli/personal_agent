@@ -7,13 +7,13 @@ from pathlib import Path
 import pytest
 from langchain_openai import ChatOpenAI
 
-from src.config.models import (
+from personal_agent.config.models import (
     RoleModelConfig,
     get_llm,
     get_model_label,
     load_model_configs,
 )
-from src.config.settings import Settings
+from personal_agent.config.settings import Settings
 
 EXPECTED_ROLES = {"supervisor", "triage", "writer", "jira_planner", "chat"}
 

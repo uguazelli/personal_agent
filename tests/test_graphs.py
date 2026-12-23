@@ -10,9 +10,9 @@ from typing import Any
 import pytest
 from langchain_core.messages import AIMessage
 
-from src.config.settings import Settings
-from src.integrations.mock import MockStore
-from src.runner import AgentRunner
+from personal_agent.config.settings import Settings
+from personal_agent.integrations.mock import MockStore
+from personal_agent.runner import AgentRunner
 
 
 class _StructuredRunnable:
