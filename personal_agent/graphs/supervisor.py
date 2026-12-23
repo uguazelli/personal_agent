@@ -1,4 +1,4 @@
-"""Top-level supervisor graph routing requests to subgraphs or direct chat.
+"""Top-level supervisor graph routing requests to subgraphs or tool-enabled chat.
 
 LangGraph concepts taught in this module:
 - **Supervisor / Router Pattern**: A lightweight node (`classify_intent`)
@@ -8,6 +8,10 @@ LangGraph concepts taught in this module:
   (`builder.add_node("email_jobs", email_jobs_graph)`). LangGraph automatically
   propagates checkpointing and `interrupt()` namespaces down into the active
   subgraph, so `Command(resume=...)` resumes at the exact paused step.
+- **ReAct Tool-Calling Loop (`ToolNode` + `tools_condition`)**: `direct_chat`
+  binds read-only email & Jira tools via `llm.bind_tools(tools)`. When the LLM
+  emits tool calls, `tools_condition` routes to `direct_chat_tools` (`ToolNode`)
+  and loops back to `direct_chat` with the tool results.
 - **Checkpointing**: Passing an `AsyncSqliteSaver` checkpointer to `compile()`
   persists every super-step to SQLite so paused runs survive server restarts.
 """
@@ -20,6 +24,7 @@ from typing import Any, Literal
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
+from langgraph.prebuilt import ToolNode, tools_condition
 from pydantic import BaseModel
 
 from personal_agent.config.models import get_llm, invoke_structured, safe_model_label
@@ -28,6 +33,7 @@ from personal_agent.graphs.email_jobs import build_email_jobs_graph
 from personal_agent.graphs.jira import build_jira_graph
 from personal_agent.integrations.base import EmailClient, JiraClient, JobsClient
 from personal_agent.state import AgentState, make_trace_entry
+from personal_agent.tools import build_email_tools, build_jira_tools
 
 IntentLiteral = Literal["email_jobs", "jira_hours", "direct_chat"]
 
@@ -48,7 +54,7 @@ def build_supervisor_graph(
     llm_factory: Callable[[str], BaseChatModel] | None = None,
     settings: Settings | None = None,
 ):
-    """Compile the top-level supervisor graph with embedded subgraphs."""
+    """Compile the top-level supervisor graph with embedded subgraphs and tools."""
     active_settings = settings or get_settings()
     resolve_llm = llm_factory or (lambda role: get_llm(role, settings=active_settings))
 
@@ -65,6 +71,12 @@ def build_supervisor_graph(
         llm_factory=resolve_llm,
         settings=active_settings,
     )
+
+    # Read-only tools bound to direct_chat (all writes remain behind HITL interrupt).
+    chat_tools = [
+        *build_email_tools(email_client),
+        *build_jira_tools(jira_client),
+    ]
 
     async def classify_intent(state: AgentState) -> dict[str, Any]:
         """Route via forced_intent (scheduler) or the supervisor LLM role."""
@@ -88,11 +100,11 @@ def build_supervisor_graph(
                 content=(
                     "You are the routing supervisor for a personal productivity assistant.\n"
                     "Choose exactly one intent for the user's latest message:\n"
-                    "- 'email_jobs': checking/triaging emails, replying to messages, "
-                    "reviewing or applying to jobs.\n"
-                    "- 'jira_hours': checking Jira tickets, logging daily hours, "
-                    "drafting worklogs.\n"
-                    "- 'direct_chat': general questions, greetings, or anything else.\n"
+                    "- 'email_jobs': triaging emails to draft/send replies or reviewing "
+                    "and applying to job listings.\n"
+                    "- 'jira_hours': drafting, proposing, or logging daily Jira worklog hours.\n"
+                    "- 'direct_chat': general questions, greetings, or quick read-only lookups "
+                    "(e.g., listing assigned Jira tickets or summarizing unread emails).\n"
                     "Return JSON matching SupervisorRoute."
                 )
             ),
@@ -117,26 +129,45 @@ def build_supervisor_graph(
         return "direct_chat"
 
     async def direct_chat(state: AgentState) -> dict[str, Any]:
-        """Handle general questions directly using the `chat` model role."""
+        """Handle direct chat and read-only lookups using bound tools."""
         model_label = safe_model_label("chat", active_settings.models_config_path)
         llm = resolve_llm("chat")
+        try:
+            chat_llm = llm.bind_tools(chat_tools)
+        except (AttributeError, NotImplementedError):
+            chat_llm = llm
+
         prompt_messages = [
-            SystemMessage(content="You are a concise, helpful personal assistant."),
+            SystemMessage(
+                content=(
+                    "You are a concise, helpful personal assistant. "
+                    "Use your read-only Jira and email tools whenever the user asks "
+                    "about their assigned tickets, logged worklogs, or unread emails."
+                )
+            ),
             *(state.get("messages") or []),
         ]
-        response = await llm.ainvoke(prompt_messages)
-        content = getattr(response, "content", response)
-        text = content if isinstance(content, str) else str(content)
+        response = await chat_llm.ainvoke(prompt_messages)
+
+        if isinstance(response, AIMessage):
+            ai_msg = response
+            text = ai_msg.content if isinstance(ai_msg.content, str) else str(ai_msg.content)
+        else:
+            content = getattr(response, "content", response)
+            text = content if isinstance(content, str) else str(content)
+            ai_msg = AIMessage(content=text)
+
+        tool_calls = getattr(ai_msg, "tool_calls", None) or []
+        if tool_calls:
+            names = ", ".join(tc.get("name", "tool") for tc in tool_calls)
+            summary = f"Requested read-only tool call(s): {names}."
+        else:
+            summary = "Responded directly without launching a workflow."
+
         return {
             "assistant_message": text,
-            "messages": [AIMessage(content=text)],
-            "trace": [
-                make_trace_entry(
-                    "direct_chat",
-                    "Responded directly without launching a workflow.",
-                    model=model_label,
-                )
-            ],
+            "messages": [ai_msg],
+            "trace": [make_trace_entry("direct_chat", summary, model=model_label)],
         }
 
     builder = StateGraph(AgentState)
@@ -144,6 +175,7 @@ def build_supervisor_graph(
     builder.add_node("email_jobs", email_jobs_subgraph)
     builder.add_node("jira_hours", jira_subgraph)
     builder.add_node("direct_chat", direct_chat)
+    builder.add_node("direct_chat_tools", ToolNode(chat_tools))
 
     builder.add_edge(START, "classify_intent")
     builder.add_conditional_edges(
@@ -155,8 +187,13 @@ def build_supervisor_graph(
             "direct_chat": "direct_chat",
         },
     )
+    builder.add_conditional_edges(
+        "direct_chat",
+        tools_condition,
+        {"tools": "direct_chat_tools", "__end__": END},
+    )
+    builder.add_edge("direct_chat_tools", "direct_chat")
     builder.add_edge("email_jobs", END)
     builder.add_edge("jira_hours", END)
-    builder.add_edge("direct_chat", END)
 
     return builder.compile(checkpointer=checkpointer)

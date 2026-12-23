@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
 from personal_agent.config.settings import Settings
 from personal_agent.integrations.mock import MockStore
@@ -452,3 +452,59 @@ async def test_paused_hitl_run_survives_runner_restart(tmp_path: Path) -> None:
         assert len(store.load()["worklogs"]) == 1
     finally:
         await runner2.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_direct_chat_calls_read_only_jira_tool(tmp_path: Path) -> None:
+    """Verify direct_chat loops through ToolNode when the LLM emits a tool call."""
+    settings = _make_settings(tmp_path)
+    store = MockStore(settings.mock_state_path)
+    bound_tool_names: list[str] = []
+
+    class ToolCallingChatLLM:
+        def bind_tools(self, tools: list[Any]) -> ToolCallingChatLLM:
+            bound_tool_names.extend(t.name for t in tools)
+            return self
+
+        async def ainvoke(self, messages: list[Any]) -> AIMessage:
+            tool_msgs = [m for m in messages if isinstance(m, ToolMessage)]
+            if not tool_msgs:
+                return AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            "name": "list_assigned_jira_issues",
+                            "args": {},
+                            "id": "call_jira_1",
+                        }
+                    ],
+                )
+            return AIMessage(content=f"Found your tickets: {tool_msgs[-1].content}")
+
+    def factory(role: str) -> Any:
+        if role == "supervisor":
+            return StubLLM(
+                structured_handler=lambda schema, _msgs: schema(
+                    intent="direct_chat", reasoning="read-only Jira lookup"
+                )
+            )
+        if role == "chat":
+            return ToolCallingChatLLM()
+        raise AssertionError(f"Unexpected role: {role}")
+
+    runner = AgentRunner(settings=settings, mock_store=store, llm_factory=factory)
+    await runner.startup()
+    try:
+        res = await runner.start_run("What Jira tickets are assigned to me?")
+        assert res["status"] == "completed"
+        assert res["intent"] == "direct_chat"
+        assert res["pending_interrupt"] is None
+        assert "PLAT-101" in res["assistant_message"]
+        assert "list_assigned_jira_issues" in bound_tool_names
+        assert "list_unread_emails" in bound_tool_names
+
+        direct_traces = [t for t in res["trace"] if t["node"] == "direct_chat"]
+        assert len(direct_traces) == 2
+        assert "list_assigned_jira_issues" in direct_traces[0]["summary"]
+    finally:
+        await runner.shutdown()

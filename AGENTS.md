@@ -52,6 +52,8 @@ If a spec does not change the standard, explicitly write `Skill Impact: None` in
 ### 5. Code & Documentation Standards
 - Keep LangGraph code readable and educational: every graph module should explain **which LangGraph concept it teaches** in its module docstring.
 - Avoid over-engineering: keep folders flat (no folder for a single file, no empty `services/` or `crud/` boilerplate layers).
+- Keep `integrations/` (low-level API/MCP/mock clients & `Protocol`s) distinct from `tools/` (thin reusable `@tool` factories for LLM tool-calling only; one file per tool domain, never wrap deterministic post-approval writes in unnecessary `@tool`s).
+- Use an LLM tool-calling agent loop (`bind_tools` + `ToolNode`) only when steps are unpredictable; use deterministic Python nodes when steps are predictable.
 - For non-trivial subgraphs, keep node logic (`nodes.py`, top-level functions + `Deps` dataclass) separate from `StateGraph` wiring (`graph.py`, one screen).
 - Use role-based LLM routing (`get_llm(role)` + `config/models.yaml`) instead of hardcoding model names inside nodes.
 - Keep tests deterministic: inject stub/fake LLMs and `tmp_path` storage so `pytest` never makes network calls or requires API keys.
@@ -68,7 +70,8 @@ If a spec does not change the standard, explicitly write `Skill Impact: None` in
   - `scheduler.py` — APScheduler weekday cron jobs
   - `config/` — typed `.env` settings, profile loader & multi-model LLM factory
   - `integrations/` — `Protocol` interfaces and mock adapters
-  - `graphs/` — `supervisor.py` and 2-file subgraphs (`email_jobs/`, `jira/`)
+  - `tools/` — reusable `@tool` factories (`email.py`, `jira.py`, one file per tool domain)
+  - `graphs/` — `supervisor.py` (with `ToolNode` read-only chat loop) and 2-file subgraphs (`email_jobs/`, `jira/`)
   - `api/` — FastAPI app and single-file dashboard UI (`static/index.html`)
 - `tests/` — flat deterministic pytest suite
 - `.devcontainer/` — VS Code Dev Container attached to Docker Compose
