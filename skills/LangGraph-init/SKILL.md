@@ -71,9 +71,12 @@ an existing project follows the evolving standard.
 │   │   ├── __init__.py
 │   │   ├── base.py                   # Domain Pydantic models + @runtime_checkable Protocols
 │   │   └── mock.py                   # Stateful JSON MockStore + mock adapters
+│   ├── tools/
+│   │   ├── __init__.py
+│   │   └── <domain>.py               # Reusable @tool factories (1 file per domain, e.g., email.py, jira.py)
 │   ├── graphs/
 │   │   ├── __init__.py
-│   │   ├── supervisor.py             # Small router graph (stays 1 file)
+│   │   ├── supervisor.py             # Small router graph + optional read-only ToolNode loop
 │   │   └── <workflow>/               # Non-trivial subgraph (2 files)
 │   │       ├── __init__.py
 │   │       ├── nodes.py              # Deps dataclass, output schemas, top-level nodes
@@ -103,6 +106,8 @@ an existing project follows the evolving standard.
      - `graph.py`: ~35–50 lines binding `functools.partial(node_fn, deps=deps)` into `StateGraph`, adding edges, and compiling.
 4. **One clear home per concern:** settings/profile YAML in `config/settings.py`, LLM factory & `invoke_structured` in `config/models.py`, pure `TypedDict` state & reducers in `state.py`.
 5. **Classes, schemas, and states first; helpers below:** in every module, define main classes, Pydantic schemas, `Protocol`s, and `TypedDict` states at the top (immediately after imports/constants) and place private helpers, seed data, and utility functions below them. Use `from __future__ import annotations` so forward references (like `Annotated[..., append_trace]`) resolve cleanly.
+6. **Agent loop vs deterministic node:** use an LLM tool-calling loop (`bind_tools` + `ToolNode` + `tools_condition`) only when steps are unpredictable (e.g., interactive Q&A, browser navigation). Use deterministic Python nodes when steps are predictable (e.g., posting human-approved Jira worklogs or appending approved spreadsheet rows).
+7. **`integrations/` vs `tools/` boundary:** keep low-level API/MCP/mock clients and `Protocol`s in `integrations/`. Put thin, reusable LangChain `@tool` factories (`build_<domain>_tools(client)`) in `tools/<domain>.py` (one file per tool domain, not one file per function) **only** for capabilities an LLM chooses to invoke dynamically.
 
 ---
 
@@ -164,6 +169,7 @@ docker compose run --rm app pytest -v
 ---
 
 ## 7. Changelog / Evolution
+- **v1.3.0 (2026-12-23) — Spec 002:** Added reusable `tools/` layer (`build_<domain>_tools(client)` factory pattern, one file per domain), documented the `integrations/` vs `tools/` boundary, added agent-loop vs deterministic-node guidance, and wired read-only tools into `direct_chat` via LangGraph `ToolNode` + `tools_condition`.
 - **v1.2.0 (2026-12-23):** Added Docker Compose Watch (`develop.watch`) pattern: auto-rebuild on `pyproject.toml`/`uv.lock`/`Dockerfile`, `sync+restart` on `config/`, and `sync` on code/tests (`docker compose up --build --watch`).
 - **v1.1.0 (2026-12-23):** Added top-down file readability rule: classes, Pydantic schemas, `Protocol`s, and `TypedDict` states go at the top of each module; helper functions and seed data go below (enabled by `from __future__ import annotations`).
 - **v1.0.0 (2026-12-23) — Spec 001:** Initial baseline established in `PersonalAgent`: Python 3.11, `uv`, Docker Compose zero-local-install setup, Pyrefly + Dev Container config, named package layout (`personal_agent/`), 2-file subgraph pattern (`nodes.py` + `graph.py`), pure `state.py`, role-based OpenRouter routing, mock-first `Protocol`s, HITL `interrupt()`, `AGENTS.md`, and spec-driven workflow.
