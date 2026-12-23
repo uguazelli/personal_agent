@@ -16,6 +16,27 @@ services:
       - ./config:/app/config
       - ./tests:/app/tests
       - agent_data:/app/data
+    develop:
+      watch:
+        - action: rebuild
+          path: ./pyproject.toml
+        - action: rebuild
+          path: ./uv.lock
+        - action: rebuild
+          path: ./Dockerfile
+        - action: sync+restart
+          path: ./config
+          target: /app/config
+        - action: sync
+          path: ./personal_agent
+          target: /app/personal_agent
+          ignore:
+            - "**/__pycache__"
+        - action: sync
+          path: ./tests
+          target: /app/tests
+          ignore:
+            - "**/__pycache__"
     command: ["uvicorn", "personal_agent.api.app:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
 
 volumes:

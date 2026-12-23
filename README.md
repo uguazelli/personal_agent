@@ -13,8 +13,10 @@ A **LangGraph Personal Agent** running strictly inside **Docker Compose** (zero 
 cp .env.example .env
 # Add your OPENROUTER_API_KEY to .env
 
-docker compose up --build
+docker compose up --build --watch
 ```
+
+Docker Compose Watch automatically reloads Python changes (`uvicorn --reload`), syncs/restarts on `config/` YAML changes, and rebuilds the image when `pyproject.toml`, `uv.lock`, or `Dockerfile` changes.
 
 Open `http://127.0.0.1:8000` in your browser to chat with the supervisor, trigger workflows, approve/edit/reject drafts, inspect node-by-node traces, and view mock state changes.
 

@@ -121,6 +121,10 @@ Key `docker-compose.yml` pattern:
 - Redirect caches inside container: `PYTEST_ADDOPTS="-o cache_dir=/tmp/pytest_cache"`, `RUFF_CACHE_DIR="/tmp/ruff_cache"`
 - Bind-mount `./<package_name>`, `./config`, `./tests` for fast reload & test runs
 - Persist SQLite checkpoints and mock state in a named Docker volume (`agent_data:/app/data`)
+- **Docker Compose Watch (`develop.watch`):**
+  - `action: rebuild` on `pyproject.toml`, `uv.lock`, and `Dockerfile` (auto-rebuilds when dependencies or image change)
+  - `action: sync+restart` on `./config` (restarts cleanly on YAML config changes)
+  - `action: sync` on `./<package_name>` and `./tests` (ignoring `**/__pycache__`), paired with `uvicorn --reload`
 
 Host IDE ergonomics (zero local installs):
 - `pyproject.toml` `[tool.pyrefly]`: `search-path = ["."]` + `ignore-missing-imports` for third-party modules installed inside Docker.
@@ -131,7 +135,7 @@ Host IDE ergonomics (zero local installs):
 Standard commands:
 ```bash
 docker compose build
-docker compose up --build
+docker compose up --build --watch
 docker compose run --rm app ruff check <package_name> tests
 docker compose run --rm app pytest -v
 ```
@@ -160,5 +164,6 @@ docker compose run --rm app pytest -v
 ---
 
 ## 7. Changelog / Evolution
+- **v1.2.0 (2026-12-23):** Added Docker Compose Watch (`develop.watch`) pattern: auto-rebuild on `pyproject.toml`/`uv.lock`/`Dockerfile`, `sync+restart` on `config/`, and `sync` on code/tests (`docker compose up --build --watch`).
 - **v1.1.0 (2026-12-23):** Added top-down file readability rule: classes, Pydantic schemas, `Protocol`s, and `TypedDict` states go at the top of each module; helper functions and seed data go below (enabled by `from __future__ import annotations`).
 - **v1.0.0 (2026-12-23) — Spec 001:** Initial baseline established in `PersonalAgent`: Python 3.11, `uv`, Docker Compose zero-local-install setup, Pyrefly + Dev Container config, named package layout (`personal_agent/`), 2-file subgraph pattern (`nodes.py` + `graph.py`), pure `state.py`, role-based OpenRouter routing, mock-first `Protocol`s, HITL `interrupt()`, `AGENTS.md`, and spec-driven workflow.

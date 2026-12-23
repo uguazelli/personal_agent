@@ -16,11 +16,11 @@ A **LangGraph Personal Agent** built primarily for **learning agent architecture
 Do **not** create `.venv`, install Python packages on the host, or leave `.pytest_cache` / `.ruff_cache` / `__pycache__` in the workspace. Run everything through Docker Compose:
 ```bash
 docker compose build
-docker compose up --build
+docker compose up --build --watch
 docker compose run --rm app ruff check personal_agent tests
 docker compose run --rm app pytest -v
 ```
-When editing `pyproject.toml`, rebuild the image (`docker compose build`) so changes take effect inside the container.
+`--watch` automatically rebuilds the image when `pyproject.toml`, `uv.lock`, or `Dockerfile` changes and restarts on `config/` changes.
 
 ### 2. Spec-Driven Development
 Every new feature or structural refactor follows the spec workflow:
