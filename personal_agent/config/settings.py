@@ -74,14 +74,14 @@ def load_profile(path: str | Path | None = None) -> dict[str, Any]:
 
 def get_daily_jira_target_hours(profile: dict[str, Any]) -> float:
     """Extract the daily Jira target hours from profile config with fallbacks."""
-    for key in ("daily_jira_target_hours", "daily_target_hours"):
-        if key in profile and profile[key] is not None:
-            return float(profile[key])
-
     jira_section = profile.get("jira")
     if isinstance(jira_section, dict):
         for key in ("daily_target_hours", "daily_hours"):
             if key in jira_section and jira_section[key] is not None:
                 return float(jira_section[key])
+
+    for key in ("daily_jira_target_hours", "daily_target_hours"):
+        if key in profile and profile[key] is not None:
+            return float(profile[key])
 
     return 8.0

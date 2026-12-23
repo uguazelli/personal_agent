@@ -13,6 +13,7 @@ from langchain_core.messages import AIMessage
 from personal_agent.config.settings import Settings
 from personal_agent.integrations.mock import MockStore
 from personal_agent.runner import AgentRunner
+from personal_agent.state import append_trace
 
 
 class _StructuredRunnable:
@@ -348,3 +349,106 @@ async def test_trigger_scheduled_email_jobs_and_jira_hours(tmp_path: Path) -> No
         assert fetched["thread_id"] == email_run["thread_id"]
     finally:
         await runner.shutdown()
+
+
+def test_append_trace_deduplicates_entries() -> None:
+    e1 = {
+        "node": "fetch",
+        "model": None,
+        "summary": "ok",
+        "timestamp": "2026-12-23T00:00:00+00:00",
+    }
+    e2 = {
+        "node": "triage",
+        "model": "m1",
+        "summary": "done",
+        "timestamp": "2026-12-23T00:00:01+00:00",
+    }
+    merged = append_trace([e1, e2], [dict(e1), e2])
+    assert merged == [e1, e2]
+
+
+@pytest.mark.asyncio
+async def test_email_jobs_skips_drafting_when_nothing_actionable(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    store = MockStore(settings.mock_state_path)
+    writer_called = False
+
+    def factory(role: str) -> StubLLM:
+        nonlocal writer_called
+        if role == "supervisor":
+            return StubLLM(
+                structured_handler=lambda schema, _msgs: schema(
+                    intent="email_jobs", reasoning="route"
+                )
+            )
+        if role == "triage":
+            def handle_triage(schema: type[Any], messages: Any) -> Any:
+                payload = _extract_last_json(messages)
+                return schema(
+                    emails=[
+                        {
+                            "email_id": str(e["id"]),
+                            "classification": "ignore",
+                            "reason": "Newsletter",
+                            "priority": "low",
+                        }
+                        for e in payload.get("unread_emails", [])
+                    ],
+                    jobs=[
+                        {
+                            "job_id": str(j["id"]),
+                            "score": 10,
+                            "recommended": False,
+                            "reason": "Not a match",
+                        }
+                        for j in payload.get("job_listings", [])
+                    ],
+                )
+
+            return StubLLM(structured_handler=handle_triage)
+        if role == "writer":
+            writer_called = True
+            raise AssertionError("writer role should not be called when nothing is actionable")
+        raise AssertionError(f"Unexpected role: {role}")
+
+    runner = AgentRunner(settings=settings, mock_store=store, llm_factory=factory)
+    await runner.startup()
+    try:
+        res = await runner.start_run("Check my inbox")
+        assert res["status"] == "completed"
+        assert res["pending_interrupt"] is None
+        assert writer_called is False
+        assert "draft_actions" not in [t["node"] for t in res["trace"]]
+    finally:
+        await runner.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_paused_hitl_run_survives_runner_restart(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    store = MockStore(settings.mock_state_path)
+    factory = _make_llm_factory()
+
+    runner1 = AgentRunner(settings=settings, mock_store=store, llm_factory=factory)
+    await runner1.startup()
+    paused = await runner1.trigger_scheduled("jira_hours")
+    thread_id = paused["thread_id"]
+    assert paused["status"] == "waiting_approval"
+    await runner1.shutdown()
+
+    # Start a brand-new AgentRunner pointing at the same SQLite DB & MockStore.
+    runner2 = AgentRunner(settings=settings, mock_store=store, llm_factory=factory)
+    await runner2.startup()
+    try:
+        runs = await runner2.list_runs()
+        match = next(r for r in runs if r["thread_id"] == thread_id)
+        assert match["status"] == "waiting_approval"
+        assert match["pending_interrupt"] is not None
+
+        resumed = await runner2.resume_run(thread_id, {"approved": True})
+        assert resumed["status"] == "completed"
+        assert resumed["pending_interrupt"] is None
+        assert len(store.load()["worklogs"]) == 1
+    finally:
+        await runner2.shutdown()

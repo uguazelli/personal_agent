@@ -13,7 +13,12 @@ from personal_agent.config.models import (
     get_model_label,
     load_model_configs,
 )
-from personal_agent.config.settings import Settings
+from personal_agent.config.settings import (
+    Settings,
+    get_daily_jira_target_hours,
+    load_profile,
+)
+from personal_agent.scheduler import AgentScheduler
 
 EXPECTED_ROLES = {"supervisor", "triage", "writer", "jira_planner", "chat"}
 
@@ -74,3 +79,44 @@ def test_get_llm_unknown_provider_raises(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="bogus_provider"):
         get_llm("supervisor", settings=settings)
+
+
+def test_load_profile_fallbacks_and_daily_jira_target_hours(tmp_path: Path) -> None:
+    # Missing file falls back to defaults.
+    missing = load_profile(tmp_path / "does_not_exist.yaml")
+    assert missing["daily_jira_target_hours"] == 8.0
+    assert get_daily_jira_target_hours(missing) == 8.0
+
+    # Empty YAML falls back to defaults.
+    empty_yaml = tmp_path / "empty.yaml"
+    empty_yaml.write_text("", encoding="utf-8")
+    empty = load_profile(empty_yaml)
+    assert get_daily_jira_target_hours(empty) == 8.0
+
+    # Nested jira.daily_target_hours is respected.
+    nested_yaml = tmp_path / "profile.yaml"
+    nested_yaml.write_text("jira:\n  daily_target_hours: 6.5\n", encoding="utf-8")
+    nested = load_profile(nested_yaml)
+    assert get_daily_jira_target_hours(nested) == 6.5
+
+
+@pytest.mark.asyncio
+async def test_scheduler_starts_with_weekday_jobs_and_invalid_tz_fallback() -> None:
+    class DummyRunner:
+        async def trigger_scheduled(self, task: str) -> None:  # pragma: no cover
+            pass
+
+    settings = Settings(scheduler_enabled=True, timezone="Invalid/Timezone")
+    scheduler = AgentScheduler(runner=DummyRunner(), settings=settings)
+    scheduler.start()
+    try:
+        status = scheduler.status()
+        assert status["enabled"] is True
+        assert status["running"] is True
+        job_ids = {job["id"] for job in status["jobs"]}
+        assert job_ids == {"email_jobs_morning", "jira_hours_eod"}
+        assert all(job["next_run_time"] is not None for job in status["jobs"])
+    finally:
+        scheduler.stop()
+
+    assert scheduler.status()["running"] is False
