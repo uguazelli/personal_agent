@@ -21,6 +21,53 @@ from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
 
 
+class AgentState(TypedDict, total=False):
+    """Top-level state schema for the supervisor graph."""
+
+    messages: Annotated[list[AnyMessage], add_messages]
+    trace: Annotated[list[dict[str, Any]], append_trace]
+    source: str
+    forced_intent: str | None
+    intent: str | None
+    assistant_message: str
+
+
+class EmailJobsState(TypedDict, total=False):
+    """State schema for the Email Triage & Job Applications subgraph."""
+
+    messages: Annotated[list[AnyMessage], add_messages]
+    trace: Annotated[list[dict[str, Any]], append_trace]
+    source: str
+    emails: list[dict[str, Any]]
+    jobs: list[dict[str, Any]]
+    triage_results: list[dict[str, Any]]
+    job_scores: list[dict[str, Any]]
+    draft_items: list[dict[str, Any]]
+    approval_decision: dict[str, Any] | None
+    executed_actions: list[dict[str, Any]]
+    assistant_message: str
+
+
+class JiraState(TypedDict, total=False):
+    """State schema for the Jira Daily Worklog subgraph."""
+
+    messages: Annotated[list[AnyMessage], add_messages]
+    trace: Annotated[list[dict[str, Any]], append_trace]
+    source: str
+    target_date: str
+    daily_target_hours: float
+    existing_hours: float
+    remaining_hours: float
+    issues: list[dict[str, Any]]
+    existing_worklogs: list[dict[str, Any]]
+    proposed_entries: list[dict[str, Any]]
+    validation_warnings: list[str]
+    validation_errors: list[str]
+    approval_decision: dict[str, Any] | None
+    submitted_entries: list[dict[str, Any]]
+    assistant_message: str
+
+
 def utc_now_iso() -> str:
     """Return the current UTC timestamp as an ISO-8601 string."""
     return datetime.now(UTC).isoformat()
@@ -77,50 +124,3 @@ def append_trace(
         combined.append(item)
 
     return combined
-
-
-class EmailJobsState(TypedDict, total=False):
-    """State schema for the Email Triage & Job Applications subgraph."""
-
-    messages: Annotated[list[AnyMessage], add_messages]
-    trace: Annotated[list[dict[str, Any]], append_trace]
-    source: str
-    emails: list[dict[str, Any]]
-    jobs: list[dict[str, Any]]
-    triage_results: list[dict[str, Any]]
-    job_scores: list[dict[str, Any]]
-    draft_items: list[dict[str, Any]]
-    approval_decision: dict[str, Any] | None
-    executed_actions: list[dict[str, Any]]
-    assistant_message: str
-
-
-class JiraState(TypedDict, total=False):
-    """State schema for the Jira Daily Worklog subgraph."""
-
-    messages: Annotated[list[AnyMessage], add_messages]
-    trace: Annotated[list[dict[str, Any]], append_trace]
-    source: str
-    target_date: str
-    daily_target_hours: float
-    existing_hours: float
-    remaining_hours: float
-    issues: list[dict[str, Any]]
-    existing_worklogs: list[dict[str, Any]]
-    proposed_entries: list[dict[str, Any]]
-    validation_warnings: list[str]
-    validation_errors: list[str]
-    approval_decision: dict[str, Any] | None
-    submitted_entries: list[dict[str, Any]]
-    assistant_message: str
-
-
-class AgentState(TypedDict, total=False):
-    """Top-level state schema for the supervisor graph."""
-
-    messages: Annotated[list[AnyMessage], add_messages]
-    trace: Annotated[list[dict[str, Any]], append_trace]
-    source: str
-    forced_intent: str | None
-    intent: str | None
-    assistant_message: str

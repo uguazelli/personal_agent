@@ -42,15 +42,6 @@ JOB_SPECS: tuple[dict[str, Any], ...] = (
 )
 
 
-def _resolve_timezone(tz_name: str) -> ZoneInfo:
-    """Resolve an IANA timezone name, falling back to UTC on invalid values."""
-    try:
-        return ZoneInfo(tz_name)
-    except ZoneInfoNotFoundError:
-        logger.warning("Unknown timezone %r; falling back to UTC", tz_name)
-        return ZoneInfo("UTC")
-
-
 class AgentScheduler:
     """Manages weekday cron jobs for the Personal Agent runner."""
 
@@ -146,3 +137,12 @@ class AgentScheduler:
             "timezone": self.settings.timezone,
             "jobs": jobs_out,
         }
+
+
+def _resolve_timezone(tz_name: str) -> ZoneInfo:
+    """Resolve an IANA timezone name, falling back to UTC on invalid values."""
+    try:
+        return ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError:
+        logger.warning("Unknown timezone %r; falling back to UTC", tz_name)
+        return ZoneInfo("UTC")
