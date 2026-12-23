@@ -1,19 +1,19 @@
 # Integrations & Swapping Real Adapters
 
 Every LangGraph node in PersonalAgent communicates with external services through
-the `Protocol` interfaces in [`base.py`](./base.py):
+the `Protocol` interfaces in `personal_agent/integrations/base.py`:
 
 - `EmailClient` (`list_unread`, `create_draft`, `send_email`)
 - `JobsClient` (`list_matching_jobs`, `submit_application`)
 - `JiraClient` (`get_my_issues`, `log_worklog`, `get_worklogs_for_date`)
 
-By default, [`mock.py`](./mock.py) provides JSON-backed implementations persisted
+By default, `personal_agent/integrations/mock.py` provides JSON-backed implementations persisted
 at `MOCK_STATE_PATH` (`data/mock_state.json`). You can run every workflow safely
 without touching real inboxes or Jira tickets.
 
 ## Swapping in Gmail (`EmailClient`)
 
-1. Create `src/integrations/gmail.py` implementing `EmailClient`.
+1. Create `personal_agent/integrations/gmail.py` implementing `EmailClient`.
 2. Authenticate using OAuth2 desktop credentials (`google-api-python-client`,
    `google-auth-oauthlib`) with scopes:
    - `https://www.googleapis.com/auth/gmail.readonly`
@@ -35,8 +35,8 @@ without touching real inboxes or Jira tickets.
 
 ## Swapping in Jira Cloud (`JiraClient`)
 
-1. Create `src/integrations/jira_cloud.py` implementing `JiraClient`.
-2. Add environment variables to `.env` (and `Settings` in `src/config/settings.py`):
+1. Create `personal_agent/integrations/jira_cloud.py` implementing `JiraClient`.
+2. Add environment variables to `.env` (and `Settings` in `personal_agent/config/settings.py`):
    - `JIRA_BASE_URL=https://your-org.atlassian.net`
    - `JIRA_EMAIL=you@company.com`
    - `JIRA_API_TOKEN=...`

@@ -11,11 +11,11 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from src.config.models import load_model_configs
-from src.config.settings import Settings, get_settings
-from src.integrations.mock import MockStore
-from src.runner import AgentRunner
-from src.scheduler import AgentScheduler
+from personal_agent.config.models import load_model_configs
+from personal_agent.config.settings import Settings, get_settings
+from personal_agent.integrations.mock import MockStore
+from personal_agent.runner import AgentRunner
+from personal_agent.scheduler import AgentScheduler
 
 logger = logging.getLogger(__name__)
 

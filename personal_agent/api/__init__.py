@@ -1,5 +1,5 @@
 """FastAPI web layer for the Personal Agent."""
 
-from src.api.app import app, create_app
+from personal_agent.api.app import app, create_app
 
 __all__ = ["app", "create_app"]

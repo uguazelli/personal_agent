@@ -1,0 +1,87 @@
+"""Application settings and profile YAML helpers.
+
+All runtime paths, API keys, and scheduler defaults flow through this module so
+tests and alternative deployments can override configuration cleanly by passing
+a custom `Settings` instance.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Typed environment settings for PersonalAgent."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # LLM provider credentials
+    openrouter_api_key: str = ""
+    google_api_key: str = ""
+    anthropic_api_key: str = ""
+    openai_api_key: str = ""
+    ollama_base_url: str = "http://localhost:11434"
+
+    # Persistence and configuration file paths
+    sqlite_db_path: str = "data/checkpoints.db"
+    mock_state_path: str = "data/mock_state.json"
+    models_config_path: str = "config/models.yaml"
+    profile_config_path: str = "config/profile.yaml"
+
+    # Background scheduler settings
+    scheduler_enabled: bool = False
+    timezone: str = "America/Sao_Paulo"
+
+
+def get_settings() -> Settings:
+    """Load and return current application settings."""
+    return Settings()
+
+
+def load_profile(path: str | Path | None = None) -> dict[str, Any]:
+    """Load the user profile YAML defensively, returning sensible defaults."""
+    default_profile: dict[str, Any] = {
+        "name": "Developer",
+        "summary": "Software engineer seeking relevant engineering roles.",
+        "target_roles": [],
+        "skills": [],
+        "preferred_locations": [],
+        "daily_jira_target_hours": 8.0,
+    }
+    if not path:
+        return default_profile
+
+    profile_path = Path(path)
+    if not profile_path.exists():
+        return default_profile
+
+    raw = yaml.safe_load(profile_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        return default_profile
+
+    merged = dict(default_profile)
+    merged.update(raw)
+    return merged
+
+
+def get_daily_jira_target_hours(profile: dict[str, Any]) -> float:
+    """Extract the daily Jira target hours from profile config with fallbacks."""
+    jira_section = profile.get("jira")
+    if isinstance(jira_section, dict):
+        for key in ("daily_target_hours", "daily_hours"):
+            if key in jira_section and jira_section[key] is not None:
+                return float(jira_section[key])
+
+    for key in ("daily_jira_target_hours", "daily_target_hours"):
+        if key in profile and profile[key] is not None:
+            return float(profile[key])
+
+    return 8.0

@@ -1,8 +1,8 @@
 # Editable user profile used by triage, drafting, and Jira planning nodes.
 
 user:
-  name: "Alex Rivera"
-  title: "Senior Backend & AI Engineer"
+  name: "Ugo Guazelli"
+  title: "AI Engineer"
   summary: >-
     Experienced Python and distributed systems engineer focused on production
     API architecture, LangGraph/LLM agent workflows, cloud infrastructure, and

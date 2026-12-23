@@ -2,7 +2,7 @@
 
 - **Status:** `draft` | `approved` | `implemented`
 - **Date:** YYYY-MM-DD
-- **Skill Impact:** `none` | `update skills/agent-project-standard/SKILL.md (<what changed>)`
+- **Skill Impact:** `none` | `update skills/LangGraph-init/SKILL.md (<what changed>)`
 
 ## 1. Context & Problem
 Why are we doing this? What pain point or learning goal does it address?
@@ -24,10 +24,10 @@ Describe modules, data/state schemas, API contracts, folder layout changes, or d
 ## 6. Verification Plan
 Exact Docker Compose commands and manual checks:
 ```bash
-docker compose run --rm app ruff check src tests
+docker compose run --rm app ruff check personal_agent tests
 docker compose run --rm app pytest -v
 ```
 
 ## 7. Skill Evolution Checklist
-- [ ] Reviewed whether this change alters the reusable standard in `skills/agent-project-standard/SKILL.md`
+- [ ] Reviewed whether this change alters the reusable standard in `skills/LangGraph-init/SKILL.md`
 - [ ] Updated `AGENTS.md` repository map if folders or rules changed

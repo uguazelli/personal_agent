@@ -16,25 +16,26 @@ A **LangGraph Personal Agent** built primarily for **learning agent architecture
 Do **not** create `.venv`, install Python packages on the host, or leave `.pytest_cache` / `.ruff_cache` / `__pycache__` in the workspace. Run everything through Docker Compose:
 ```bash
 docker compose build
-docker compose up --build
-docker compose run --rm app ruff check src tests
+docker compose up --build --watch
+docker compose run --rm app ruff check personal_agent tests
 docker compose run --rm app pytest -v
 ```
-When editing `pyproject.toml`, rebuild the image (`docker compose build`) so changes take effect inside the container.
+`--watch` automatically rebuilds the image when `pyproject.toml`, `uv.lock`, or `Dockerfile` changes and restarts on `config/` changes.
 
 ### 2. Spec-Driven Development
 Every new feature or structural refactor follows the spec workflow:
-1. Create a spec under `specs/NNN-<short-slug>.md` using [specs/TEMPLATE.md](specs/TEMPLATE.md) with `Status: draft`.
-2. Align on goals, non-goals, folder/API changes, acceptance criteria, and skill impact **with the user** before implementing.
-3. Implement strictly within the approved spec scope.
-4. Verify in Docker (`ruff check`, `pytest -v`, and any relevant smoke check).
-5. Update the spec to `Status: implemented` and record verification results.
+1. Create a feature branch (e.g., `feat/NNN-<short-slug>`).
+2. Create a spec under `specs/NNN-<short-slug>.md` using [specs/TEMPLATE.md](specs/TEMPLATE.md) with `Status: draft`.
+3. Align on goals, non-goals, folder/API changes, acceptance criteria, and skill impact **with the user** before implementing.
+4. Implement strictly within the approved spec scope.
+5. Verify in Docker (`ruff check`, `pytest -v`, and any relevant smoke check).
+6. Update the spec to `Status: implemented` and record verification results.
 
-### 3. Living Standard Skill (Evolves With the Repo)
-This project maintains a reusable project-standard skill under `skills/agent-project-standard/` (added in Spec 001) so new projects can bootstrap with the same architecture and conventions.
+### 3. Living Standard Skill (`LangGraph-init`)
+This project maintains a reusable project-standard skill under [skills/LangGraph-init/SKILL.md](skills/LangGraph-init/SKILL.md) so new projects can bootstrap with the same architecture and conventions.
 
-**Rule:** Whenever a change modifies any of the following, update `skills/agent-project-standard/SKILL.md` in the **same commit**:
-- Top-level or `src/` / `tests/` directory layout
+**Rule:** Whenever a change modifies any of the following, update `skills/LangGraph-init/SKILL.md` (and its Changelog section) in the **same commit**:
+- Top-level or `personal_agent/` / `tests/` directory layout
 - Configuration conventions (`config/`, `pyproject.toml`, `.env.example`, Pyrefly/VS Code/Dev Container setup)
 - Docker / Docker Compose patterns
 - LangGraph state, subgraph, HITL `interrupt()`, or checkpointer conventions
@@ -50,19 +51,24 @@ If a spec does not change the standard, explicitly write `Skill Impact: None` in
 
 ### 5. Code & Documentation Standards
 - Keep LangGraph code readable and educational: every graph module should explain **which LangGraph concept it teaches** in its module docstring.
+- Avoid over-engineering: keep folders flat (no folder for a single file, no empty `services/` or `crud/` boilerplate layers).
+- For non-trivial subgraphs, keep node logic (`nodes.py`, top-level functions + `Deps` dataclass) separate from `StateGraph` wiring (`graph.py`, one screen).
 - Use role-based LLM routing (`get_llm(role)` + `config/models.yaml`) instead of hardcoding model names inside nodes.
 - Keep tests deterministic: inject stub/fake LLMs and `tmp_path` storage so `pytest` never makes network calls or requires API keys.
-- Run `ruff check src tests` and `pytest -v` in Docker before marking work complete.
+- Run `ruff check personal_agent tests` and `pytest -v` in Docker before marking work complete.
 
-## Current Repository Map
-> Note: This map will be updated when [specs/001-project-organization-and-skill.md](specs/001-project-organization-and-skill.md) is implemented.
-
+## Repository Map
 - `config/` — declarative runtime config (`models.yaml`, `profile.yaml`)
+- `docs/` — human documentation (`LEARNING_GUIDE.md`, `integrations.md`)
 - `specs/` — feature specifications (`TEMPLATE.md`, `001-project-organization-and-skill.md`)
-- `src/config/` — typed settings & multi-model LLM factory
-- `src/integrations/` — `Protocol` interfaces and mock adapters
-- `src/graphs/` — LangGraph supervisor and subgraphs
-- `src/api/` — FastAPI server and single-file dashboard UI (`static/index.html`)
-- `src/state.py`, `src/runner.py`, `src/scheduler.py` — shared state, async SQLite runner, APScheduler
-- `tests/` — deterministic unit and API tests
+- `skills/LangGraph-init/` — evolving project-standard skill (`SKILL.md`)
+- `personal_agent/` — main Python package:
+  - `state.py` — pure LangGraph state schemas & trace reducer
+  - `runner.py` — async SQLite checkpointer & `AgentRunner`
+  - `scheduler.py` — APScheduler weekday cron jobs
+  - `config/` — typed `.env` settings, profile loader & multi-model LLM factory
+  - `integrations/` — `Protocol` interfaces and mock adapters
+  - `graphs/` — `supervisor.py` and 2-file subgraphs (`email_jobs/`, `jira/`)
+  - `api/` — FastAPI app and single-file dashboard UI (`static/index.html`)
+- `tests/` — flat deterministic pytest suite
 - `.devcontainer/` — VS Code Dev Container attached to Docker Compose

@@ -24,11 +24,11 @@ from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import Command
 
-from src.config.models import get_llm
-from src.config.settings import Settings, get_settings
-from src.graphs.supervisor import build_supervisor_graph
-from src.integrations.mock import MockStore, get_mock_clients
-from src.state import utc_now_iso
+from personal_agent.config.models import get_llm
+from personal_agent.config.settings import Settings, get_settings
+from personal_agent.graphs.supervisor import build_supervisor_graph
+from personal_agent.integrations.mock import MockStore, get_mock_clients
+from personal_agent.state import utc_now_iso
 
 ScheduledTask = Literal["email_jobs", "jira_hours"]
 

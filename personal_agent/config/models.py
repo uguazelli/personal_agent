@@ -1,4 +1,4 @@
-"""Multi-model LLM factory driven by `config/models.yaml`.
+"""Multi-model LLM factory and structured-output helpers driven by `config/models.yaml`.
 
 By routing every graph node through `get_llm(role)`, you can mix cheap, fast
 models for routing/triage with stronger models for drafting — and switch
@@ -7,21 +7,25 @@ providers (OpenRouter, Gemini, Anthropic, OpenAI, Ollama) purely via YAML.
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import yaml
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
 
-from src.config.settings import Settings, get_settings
+from personal_agent.config.settings import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 SUPPORTED_PROVIDERS = ("openrouter", "gemini", "anthropic", "openai", "ollama")
+
+TModel = TypeVar("TModel", bound=BaseModel)
 
 
 class RoleModelConfig(BaseModel):
@@ -70,6 +74,66 @@ def get_model_label(role: str, *, path: str | Path | None = None) -> str:
     return f"{cfg.provider.strip().lower()}:{cfg.model}"
 
 
+def safe_model_label(role: str, path: str | Path | None = None) -> str:
+    """Return a display label for a role's configured model without crashing."""
+    try:
+        return get_model_label(role, path=path)
+    except Exception:
+        return role
+
+
+def _extract_json_text(content: Any) -> str:
+    """Extract JSON string from an AIMessage content payload or raw string."""
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, dict) and "text" in block:
+                parts.append(str(block["text"]))
+            else:
+                parts.append(str(block))
+        text = "\n".join(parts).strip()
+    else:
+        text = str(content).strip()
+
+    fenced = re.search(r"```(?:json)?\s*(.*?)```", text, flags=re.DOTALL | re.IGNORECASE)
+    if fenced:
+        return fenced.group(1).strip()
+    return text
+
+
+async def invoke_structured(
+    llm: BaseChatModel,
+    schema: type[TModel],
+    messages: list[Any],
+) -> TModel:
+    """Invoke an LLM for Pydantic structured output, supporting stub LLMs.
+
+    Production models support `.with_structured_output(schema)`. Minimal fake
+    or stub chat models in unit tests may raise `NotImplementedError` or
+    `AttributeError` there, in which case we fall back to `ainvoke` + JSON
+    validation against `schema`.
+    """
+    try:
+        structured = llm.with_structured_output(schema)
+    except (AttributeError, NotImplementedError):
+        raw = await llm.ainvoke(messages)
+        content = getattr(raw, "content", raw)
+        if isinstance(content, dict):
+            return schema.model_validate(content)
+        json_text = _extract_json_text(content)
+        return schema.model_validate(json.loads(json_text))
+
+    result = await structured.ainvoke(messages)
+    if isinstance(result, schema):
+        return result
+    if isinstance(result, dict):
+        return schema.model_validate(result)
+    content = getattr(result, "content", result)
+    if isinstance(content, dict):
+        return schema.model_validate(content)
+    return schema.model_validate(json.loads(_extract_json_text(content)))
+
+
 def get_llm(role: str, *, settings: Settings | None = None) -> BaseChatModel:
     """Instantiate the configured LangChain chat model for `role`.
 
@@ -101,9 +165,7 @@ def get_llm(role: str, *, settings: Settings | None = None) -> BaseChatModel:
 
     if provider == "openai":
         if not active_settings.openai_api_key:
-            raise ValueError(
-                "OPENAI_API_KEY is required when using provider='openai'."
-            )
+            raise ValueError("OPENAI_API_KEY is required when using provider='openai'.")
         return ChatOpenAI(
             model=cfg.model,
             api_key=active_settings.openai_api_key,

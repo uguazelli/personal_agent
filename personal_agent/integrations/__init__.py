@@ -1,6 +1,6 @@
 """External integration protocols and mock adapters."""
 
-from src.integrations.base import (
+from personal_agent.integrations.base import (
     EmailClient,
     EmailDraft,
     EmailMessage,
@@ -11,7 +11,7 @@ from src.integrations.base import (
     JobListing,
     JobsClient,
 )
-from src.integrations.mock import (
+from personal_agent.integrations.mock import (
     MockEmailClient,
     MockJiraClient,
     MockJobsClient,

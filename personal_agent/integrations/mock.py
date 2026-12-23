@@ -16,8 +16,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from src.config.settings import get_settings
-from src.integrations.base import (
+from personal_agent.config.settings import get_settings
+from personal_agent.integrations.base import (
     EmailDraft,
     EmailMessage,
     JiraIssue,
@@ -25,136 +25,6 @@ from src.integrations.base import (
     JobApplicationDraft,
     JobListing,
 )
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(UTC).isoformat()
-
-
-def _default_seed_data() -> dict[str, Any]:
-    """Return fresh, realistic seed data for local demos and tests."""
-    return {
-        "emails": [
-            {
-                "id": "email-1",
-                "sender": "noreply@aiweekly.dev",
-                "subject": "AI Weekly #142: Agentic Workflows in Production",
-                "body": (
-                    "Welcome to this week's digest! Read how engineering teams evaluate "
-                    "multi-agent graphs, benchmark tool-calling latency, and trim prompt "
-                    "tokens. Click here to unsubscribe."
-                ),
-                "received_at": "2026-12-23T08:15:00+00:00",
-                "is_read": False,
-            },
-            {
-                "id": "email-2",
-                "sender": "maria.silva@talentbridge.io",
-                "subject": "Senior AI & Python Engineer role at NovaStack (Remote)",
-                "body": (
-                    "Hi Alex, I came across your background in Python, FastAPI, and LangGraph. "
-                    "NovaStack is hiring a Senior AI Engineer (100% remote, LATAM friendly) "
-                    "to own their agent orchestration platform. Would you be open to a quick "
-                    "intro call this week?"
-                ),
-                "received_at": "2026-12-23T09:05:00+00:00",
-                "is_read": False,
-            },
-            {
-                "id": "email-3",
-                "sender": "carlos.mendes@acme-corp.internal",
-                "subject": "URGENT: Checkout webhook timeouts in production",
-                "body": (
-                    "Hey Alex, we're seeing intermittent 504 timeouts on the checkout webhook "
-                    "consumer since 08:40 UTC. Can you check whether yesterday's retry queue "
-                    "deployment touched the connection pool timeout?"
-                ),
-                "received_at": "2026-12-23T10:12:00+00:00",
-                "is_read": False,
-            },
-            {
-                "id": "email-4",
-                "sender": "ana.costa@acme-corp.internal",
-                "subject": "Sprint planning: estimate check for PLAT-101",
-                "body": (
-                    "Quick question before standup — are we keeping PLAT-101 at 5 story points "
-                    "or splitting the caching layer into a follow-up ticket?"
-                ),
-                "received_at": "2026-12-23T11:00:00+00:00",
-                "is_read": False,
-            },
-        ],
-        "jobs": [
-            {
-                "id": "job-1",
-                "company": "NovaStack",
-                "title": "Senior AI Engineer (Agent Platform)",
-                "location": "Remote (LATAM / Americas)",
-                "description": (
-                    "Build production LangGraph agents, FastAPI microservices, and evaluation "
-                    "pipelines in Python with PostgreSQL and AWS."
-                ),
-                "url": "https://jobs.example.com/novastack/senior-ai-engineer",
-                "applied": False,
-            },
-            {
-                "id": "job-2",
-                "company": "CloudScale Systems",
-                "title": "Staff Backend Engineer",
-                "location": "São Paulo (Hybrid)",
-                "description": (
-                    "Lead distributed API architecture in Python and Go, mentoring engineers "
-                    "on Docker, AWS, observability, and high-throughput PostgreSQL workloads."
-                ),
-                "url": "https://jobs.example.com/cloudscale/staff-backend",
-                "applied": False,
-            },
-            {
-                "id": "job-3",
-                "company": "LegacyRetail Corp",
-                "title": "Junior PHP Storefront Maintainer",
-                "location": "On-site (Lisbon)",
-                "description": (
-                    "Maintain an existing WordPress and PHP e-commerce storefront with on-site "
-                    "retail support shifts."
-                ),
-                "url": "https://jobs.example.com/legacyretail/php-maintainer",
-                "applied": False,
-            },
-        ],
-        "jira_issues": [
-            {
-                "key": "PLAT-101",
-                "summary": "Implement Redis caching for webhook idempotency keys",
-                "status": "In Progress",
-                "story_points": 5.0,
-            },
-            {
-                "key": "PLAT-102",
-                "summary": "Investigate checkout webhook 504 timeout regression",
-                "status": "In Progress",
-                "story_points": 3.0,
-            },
-            {
-                "key": "PLAT-103",
-                "summary": "Add structured OpenTelemetry tracing to agent runner",
-                "status": "To Do",
-                "story_points": 3.0,
-            },
-            {
-                "key": "OPS-204",
-                "summary": "Review weekly database backup verification alerts",
-                "status": "In Review",
-                "story_points": 2.0,
-            },
-        ],
-        "drafts": [],
-        "sent_emails": [],
-        "applications": [],
-        "worklogs": [],
-        "action_log": [],
-    }
-
 
 _REQUIRED_LIST_KEYS = (
     "emails",
@@ -336,3 +206,132 @@ def get_mock_clients(
         MockJobsClient(active_store),
         MockJiraClient(active_store),
     )
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _default_seed_data() -> dict[str, Any]:
+    """Return fresh, realistic seed data for local demos and tests."""
+    return {
+        "emails": [
+            {
+                "id": "email-1",
+                "sender": "noreply@aiweekly.dev",
+                "subject": "AI Weekly #142: Agentic Workflows in Production",
+                "body": (
+                    "Welcome to this week's digest! Read how engineering teams evaluate "
+                    "multi-agent graphs, benchmark tool-calling latency, and trim prompt "
+                    "tokens. Click here to unsubscribe."
+                ),
+                "received_at": "2026-12-23T08:15:00+00:00",
+                "is_read": False,
+            },
+            {
+                "id": "email-2",
+                "sender": "maria.silva@talentbridge.io",
+                "subject": "Senior AI & Python Engineer role at NovaStack (Remote)",
+                "body": (
+                    "Hi Alex, I came across your background in Python, FastAPI, and LangGraph. "
+                    "NovaStack is hiring a Senior AI Engineer (100% remote, LATAM friendly) "
+                    "to own their agent orchestration platform. Would you be open to a quick "
+                    "intro call this week?"
+                ),
+                "received_at": "2026-12-23T09:05:00+00:00",
+                "is_read": False,
+            },
+            {
+                "id": "email-3",
+                "sender": "carlos.mendes@acme-corp.internal",
+                "subject": "URGENT: Checkout webhook timeouts in production",
+                "body": (
+                    "Hey Alex, we're seeing intermittent 504 timeouts on the checkout webhook "
+                    "consumer since 08:40 UTC. Can you check whether yesterday's retry queue "
+                    "deployment touched the connection pool timeout?"
+                ),
+                "received_at": "2026-12-23T10:12:00+00:00",
+                "is_read": False,
+            },
+            {
+                "id": "email-4",
+                "sender": "ana.costa@acme-corp.internal",
+                "subject": "Sprint planning: estimate check for PLAT-101",
+                "body": (
+                    "Quick question before standup — are we keeping PLAT-101 at 5 story points "
+                    "or splitting the caching layer into a follow-up ticket?"
+                ),
+                "received_at": "2026-12-23T11:00:00+00:00",
+                "is_read": False,
+            },
+        ],
+        "jobs": [
+            {
+                "id": "job-1",
+                "company": "NovaStack",
+                "title": "Senior AI Engineer (Agent Platform)",
+                "location": "Remote (LATAM / Americas)",
+                "description": (
+                    "Build production LangGraph agents, FastAPI microservices, and evaluation "
+                    "pipelines in Python with PostgreSQL and AWS."
+                ),
+                "url": "https://jobs.example.com/novastack/senior-ai-engineer",
+                "applied": False,
+            },
+            {
+                "id": "job-2",
+                "company": "CloudScale Systems",
+                "title": "Staff Backend Engineer",
+                "location": "São Paulo (Hybrid)",
+                "description": (
+                    "Lead distributed API architecture in Python and Go, mentoring engineers "
+                    "on Docker, AWS, observability, and high-throughput PostgreSQL workloads."
+                ),
+                "url": "https://jobs.example.com/cloudscale/staff-backend",
+                "applied": False,
+            },
+            {
+                "id": "job-3",
+                "company": "LegacyRetail Corp",
+                "title": "Junior PHP Storefront Maintainer",
+                "location": "On-site (Lisbon)",
+                "description": (
+                    "Maintain an existing WordPress and PHP e-commerce storefront with on-site "
+                    "retail support shifts."
+                ),
+                "url": "https://jobs.example.com/legacyretail/php-maintainer",
+                "applied": False,
+            },
+        ],
+        "jira_issues": [
+            {
+                "key": "PLAT-101",
+                "summary": "Implement Redis caching for webhook idempotency keys",
+                "status": "In Progress",
+                "story_points": 5.0,
+            },
+            {
+                "key": "PLAT-102",
+                "summary": "Investigate checkout webhook 504 timeout regression",
+                "status": "In Progress",
+                "story_points": 3.0,
+            },
+            {
+                "key": "PLAT-103",
+                "summary": "Add structured OpenTelemetry tracing to agent runner",
+                "status": "To Do",
+                "story_points": 3.0,
+            },
+            {
+                "key": "OPS-204",
+                "summary": "Review weekly database backup verification alerts",
+                "status": "In Review",
+                "story_points": 2.0,
+            },
+        ],
+        "drafts": [],
+        "sent_emails": [],
+        "applications": [],
+        "worklogs": [],
+        "action_log": [],
+    }

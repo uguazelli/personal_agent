@@ -12,11 +12,32 @@ services:
       PYTEST_ADDOPTS: "-o cache_dir=/tmp/pytest_cache"
       RUFF_CACHE_DIR: "/tmp/ruff_cache"
     volumes:
-      - ./src:/app/src
+      - ./personal_agent:/app/personal_agent
       - ./config:/app/config
       - ./tests:/app/tests
       - agent_data:/app/data
-    command: ["uvicorn", "src.api.app:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    develop:
+      watch:
+        - action: rebuild
+          path: ./pyproject.toml
+        - action: rebuild
+          path: ./uv.lock
+        - action: rebuild
+          path: ./Dockerfile
+        - action: sync+restart
+          path: ./config
+          target: /app/config
+        - action: sync
+          path: ./personal_agent
+          target: /app/personal_agent
+          ignore:
+            - "**/__pycache__"
+        - action: sync
+          path: ./tests
+          target: /app/tests
+          ignore:
+            - "**/__pycache__"
+    command: ["uvicorn", "personal_agent.api.app:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
 
 volumes:
   agent_data:

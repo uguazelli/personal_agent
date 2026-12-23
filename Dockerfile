@@ -13,11 +13,11 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --dev --no-install-project
 
 COPY config/ ./config/
-COPY src/ ./src/
+COPY personal_agent/ ./personal_agent/
 COPY tests/ ./tests/
 
 RUN mkdir -p /app/data
 
 EXPOSE 8000
 
-CMD ["uvicorn", "src.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "personal_agent.api.app:app", "--host", "0.0.0.0", "--port", "8000"]

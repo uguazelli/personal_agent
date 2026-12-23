@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from src.config.settings import Settings, get_settings
+from personal_agent.config.settings import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -40,15 +40,6 @@ JOB_SPECS: tuple[dict[str, Any], ...] = (
         "schedule": "Mon-Fri 17:30",
     },
 )
-
-
-def _resolve_timezone(tz_name: str) -> ZoneInfo:
-    """Resolve an IANA timezone name, falling back to UTC on invalid values."""
-    try:
-        return ZoneInfo(tz_name)
-    except ZoneInfoNotFoundError:
-        logger.warning("Unknown timezone %r; falling back to UTC", tz_name)
-        return ZoneInfo("UTC")
 
 
 class AgentScheduler:
@@ -146,3 +137,12 @@ class AgentScheduler:
             "timezone": self.settings.timezone,
             "jobs": jobs_out,
         }
+
+
+def _resolve_timezone(tz_name: str) -> ZoneInfo:
+    """Resolve an IANA timezone name, falling back to UTC on invalid values."""
+    try:
+        return ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError:
+        logger.warning("Unknown timezone %r; falling back to UTC", tz_name)
+        return ZoneInfo("UTC")
