@@ -803,6 +803,7 @@
           <button class="tab-btn active" type="button" data-tab="runs">Runs &amp; Trace</button>
           <button class="tab-btn" type="button" data-tab="models">Model Routing</button>
           <button class="tab-btn" type="button" data-tab="mock">Mock State &amp; Log</button>
+          <button class="tab-btn" type="button" data-tab="settings">Settings</button>
         </div>
 
         <!-- Tab: Runs & Trace -->
@@ -848,6 +849,51 @@
 
           <div class="section-label">State Inspector</div>
           <div id="mockDetails"></div>
+        </div>
+
+        <!-- Tab: Settings (write-only secrets) -->
+        <div id="tab-settings" class="tab-panel">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+            <span class="section-label" style="margin:0;">Telegram &amp; Runtime Settings</span>
+            <span id="tgStatusBadge" class="badge badge-muted">
+              <span class="badge-dot"></span>Telegram: checking…
+            </span>
+          </div>
+          <div id="tgErrorBanner" class="warning-banner" style="display:none;"></div>
+          <form id="settingsForm" style="display:flex;flex-direction:column;gap:12px;">
+            <label class="check-wrap">
+              <input type="checkbox" id="setTgEnabled" />
+              <span>Enable Telegram Bot (long polling)</span>
+            </label>
+            <div>
+              <label for="setTgToken" class="section-label" style="display:block;margin-top:0;">
+                Telegram Bot Token <span class="muted">(write-only — never shown back)</span>
+              </label>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <input type="password" id="setTgToken" autocomplete="off" placeholder="Paste token from @BotFather" style="flex:1;" />
+                <button id="btnClearTgToken" type="button" class="btn-danger btn-sm">Clear</button>
+              </div>
+              <div id="tgTokenHint" class="muted" style="font-size:11.5px;margin-top:4px;"></div>
+            </div>
+            <div>
+              <label for="setTgAllowed" class="section-label" style="display:block;margin-top:0;">
+                Allowed Telegram User IDs <span class="muted">(comma-separated, fail-closed)</span>
+              </label>
+              <input type="text" id="setTgAllowed" class="mono" placeholder="e.g. 123456789,987654321" style="width:100%;" />
+            </div>
+            <label class="check-wrap">
+              <input type="checkbox" id="setSchedEnabled" />
+              <span>Enable Weekday Scheduler (09:00 &amp; 17:30)</span>
+            </label>
+            <div>
+              <label for="setTimezone" class="section-label" style="display:block;margin-top:0;">Timezone</label>
+              <input type="text" id="setTimezone" class="mono" placeholder="America/Sao_Paulo" style="width:100%;" />
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+              <button id="btnReloadSettings" type="button" class="btn-sm">Reload</button>
+              <button id="btnSaveSettings" type="submit" class="btn-success btn-sm">Save &amp; Apply</button>
+            </div>
+          </form>
         </div>
       </section>
     </div>
@@ -1599,8 +1645,94 @@
         }
       });
 
+      async function loadSettings() {
+        try {
+          const data = await apiFetch("/api/settings");
+          const tg = data.telegram_status || {};
+          const badge = el("tgStatusBadge");
+          if (tg.enabled && tg.running) {
+            badge.className = "badge badge-emerald";
+            badge.innerHTML = `<span class="badge-dot"></span>Telegram: running (${tg.allowed_user_count || 0} allowed)`;
+          } else if (tg.enabled && !tg.configured) {
+            badge.className = "badge badge-amber";
+            badge.innerHTML = `<span class="badge-dot"></span>Telegram: missing token/IDs`;
+          } else if (tg.enabled) {
+            badge.className = "badge badge-amber";
+            badge.innerHTML = `<span class="badge-dot"></span>Telegram: stopped`;
+          } else {
+            badge.className = "badge badge-muted";
+            badge.innerHTML = `<span class="badge-dot"></span>Telegram: disabled`;
+          }
+
+          const errBanner = el("tgErrorBanner");
+          if (tg.last_error) {
+            errBanner.style.display = "block";
+            errBanner.textContent = `Telegram error: ${tg.last_error}`;
+          } else {
+            errBanner.style.display = "none";
+          }
+
+          el("setTgEnabled").checked = Boolean(data.telegram_enabled);
+          el("setTgToken").value = "";
+          el("setTgToken").placeholder = data.telegram_bot_token_configured
+            ? "Saved — leave blank to keep existing token"
+            : "Paste token from @BotFather";
+          el("tgTokenHint").textContent = data.telegram_bot_token_configured
+            ? "Status: token is configured (hidden for security)."
+            : "Status: no token configured yet.";
+          el("setTgAllowed").value = data.telegram_allowed_user_ids || "";
+          el("setSchedEnabled").checked = Boolean(data.scheduler_enabled);
+          el("setTimezone").value = data.timezone || "America/Sao_Paulo";
+        } catch (err) {
+          toast(`Failed to load settings: ${err.message}`, "error");
+        }
+      }
+
+      el("settingsForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const btn = el("btnSaveSettings");
+        btn.disabled = true;
+        try {
+          const payload = {
+            telegram_enabled: el("setTgEnabled").checked,
+            telegram_allowed_user_ids: el("setTgAllowed").value.trim(),
+            scheduler_enabled: el("setSchedEnabled").checked,
+            timezone: el("setTimezone").value.trim() || "America/Sao_Paulo",
+          };
+          const newToken = el("setTgToken").value.trim();
+          if (newToken) {
+            payload.telegram_bot_token = newToken;
+          }
+          await apiFetch("/api/settings", {
+            method: "PUT",
+            body: JSON.stringify(payload),
+          });
+          toast("Settings saved & applied.", "success");
+          await Promise.all([loadSettings(), loadModelsAndScheduler()]);
+        } catch (err) {
+          toast(`Failed to save settings: ${err.message}`, "error");
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      el("btnClearTgToken").addEventListener("click", async () => {
+        try {
+          await apiFetch("/api/settings", {
+            method: "PUT",
+            body: JSON.stringify({ clear_telegram_bot_token: true }),
+          });
+          toast("Telegram bot token cleared.", "success");
+          await loadSettings();
+        } catch (err) {
+          toast(`Failed to clear token: ${err.message}`, "error");
+        }
+      });
+
+      el("btnReloadSettings").addEventListener("click", loadSettings);
+
       // Initial load
-      Promise.all([loadModelsAndScheduler(), loadRuns(false), loadMockState()]);
+      Promise.all([loadModelsAndScheduler(), loadRuns(false), loadMockState(), loadSettings()]);
     })();
   </script>
 </body>

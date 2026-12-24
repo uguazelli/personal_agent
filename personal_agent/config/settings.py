@@ -33,12 +33,18 @@ class Settings(BaseSettings):
     # Persistence and configuration file paths
     sqlite_db_path: str = "data/checkpoints.db"
     mock_state_path: str = "data/mock_state.json"
+    runtime_config_path: str = "data/runtime_config.json"
     models_config_path: str = "config/models.yaml"
     profile_config_path: str = "config/profile.yaml"
 
     # Background scheduler settings
     scheduler_enabled: bool = False
     timezone: str = "America/Sao_Paulo"
+
+    # Optional Telegram entry point settings (can be overridden via Settings UI)
+    telegram_enabled: bool = False
+    telegram_bot_token: str = ""
+    telegram_allowed_user_ids: str = ""
 
 
 def get_settings() -> Settings:

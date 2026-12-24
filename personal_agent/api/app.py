@@ -12,10 +12,12 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from personal_agent.config.models import load_model_configs
+from personal_agent.config.runtime import RuntimeConfigStore
 from personal_agent.config.settings import Settings, get_settings
 from personal_agent.integrations.mock import MockStore
 from personal_agent.runner import AgentRunner
 from personal_agent.scheduler import AgentScheduler
+from personal_agent.telegram_bot import TelegramBotService
 
 logger = logging.getLogger(__name__)
 
@@ -45,14 +47,27 @@ class ResumeRequest(BaseModel):
     )
 
 
-def _redact_secrets(text: str, settings: Settings) -> str:
-    """Ensure API key values never appear in error messages or responses."""
+class SettingsUpdateRequest(BaseModel):
+    """Payload for updating write-only runtime settings via the dashboard UI."""
+
+    telegram_enabled: bool | None = None
+    telegram_bot_token: str | None = None
+    clear_telegram_bot_token: bool = False
+    telegram_allowed_user_ids: str | None = None
+    scheduler_enabled: bool | None = None
+    timezone: str | None = None
+
+
+def _redact_secrets(text: str, settings: Settings, extra_secrets: tuple[str, ...] = ()) -> str:
+    """Ensure API key / token values never appear in error messages or responses."""
     sanitized = text
     for secret in (
         settings.openrouter_api_key,
         settings.google_api_key,
         settings.anthropic_api_key,
         settings.openai_api_key,
+        settings.telegram_bot_token,
+        *extra_secrets,
     ):
         if secret and len(secret) >= 4:
             sanitized = sanitized.replace(secret, "[REDACTED]")
@@ -63,13 +78,18 @@ def create_app(
     runner: AgentRunner | None = None,
     settings: Settings | None = None,
     mock_store: MockStore | None = None,
+    runtime_config_store: RuntimeConfigStore | None = None,
+    telegram_bot: TelegramBotService | None = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application instance.
 
-    Accepts injected ``runner``, ``settings``, and ``mock_store`` for testing
-    with stub LLMs and temporary SQLite/JSON storage.
+    Accepts injected ``runner``, ``settings``, ``mock_store``,
+    ``runtime_config_store``, and ``telegram_bot`` for deterministic testing.
     """
     resolved_settings = settings or get_settings()
+    resolved_runtime_store = runtime_config_store or RuntimeConfigStore(
+        resolved_settings.runtime_config_path
+    )
     resolved_mock_store = (
         mock_store
         or getattr(runner, "mock_store", None)
@@ -79,15 +99,33 @@ def create_app(
         settings=resolved_settings,
         mock_store=resolved_mock_store,
     )
-    scheduler = AgentScheduler(runner=resolved_runner, settings=resolved_settings)
+    resolved_telegram_bot = telegram_bot or TelegramBotService(
+        runner=resolved_runner,
+        config_provider=lambda: resolved_runtime_store.resolve(resolved_settings),
+    )
+
+    initial_effective = resolved_runtime_store.resolve(resolved_settings)
+    scheduler_settings = resolved_settings.model_copy(
+        update={
+            "scheduler_enabled": initial_effective.scheduler_enabled,
+            "timezone": initial_effective.timezone,
+        }
+    )
+    scheduler = AgentScheduler(
+        runner=resolved_runner,
+        settings=scheduler_settings,
+        on_run_complete=resolved_telegram_bot.notify_run,
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         await resolved_runner.startup()
         scheduler.start()
+        await resolved_telegram_bot.start()
         try:
             yield
         finally:
+            await resolved_telegram_bot.stop()
             scheduler.stop()
             await resolved_runner.shutdown()
 
@@ -100,9 +138,11 @@ def create_app(
 
     # Store dependencies on app.state for inspection/debugging.
     api.state.settings = resolved_settings
+    api.state.runtime_config_store = resolved_runtime_store
     api.state.mock_store = resolved_mock_store
     api.state.runner = resolved_runner
     api.state.scheduler = scheduler
+    api.state.telegram_bot = resolved_telegram_bot
 
     @api.exception_handler(Exception)
     async def unhandled_exception_handler(
@@ -220,6 +260,49 @@ def create_app(
     @api.get("/api/scheduler")
     async def get_scheduler_status() -> dict[str, Any]:
         return scheduler.status()
+
+    @api.get("/api/settings")
+    async def get_runtime_settings() -> dict[str, Any]:
+        return {
+            **resolved_runtime_store.public_view(resolved_settings),
+            "telegram_status": resolved_telegram_bot.status(),
+            "scheduler": scheduler.status(),
+        }
+
+    @api.put("/api/settings")
+    async def update_runtime_settings(payload: SettingsUpdateRequest) -> dict[str, Any]:
+        previous = resolved_runtime_store.resolve(resolved_settings)
+        try:
+            resolved_runtime_store.update(payload.model_dump(exclude_unset=True))
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=_redact_secrets(
+                    str(exc),
+                    resolved_settings,
+                    extra_secrets=(
+                        previous.telegram_bot_token,
+                        payload.telegram_bot_token or "",
+                    ),
+                ),
+            ) from exc
+
+        effective = resolved_runtime_store.resolve(resolved_settings)
+        if (
+            effective.scheduler_enabled != previous.scheduler_enabled
+            or effective.timezone != previous.timezone
+        ):
+            scheduler.reconfigure(
+                enabled=effective.scheduler_enabled,
+                timezone=effective.timezone,
+            )
+
+        await resolved_telegram_bot.restart()
+        return {
+            **resolved_runtime_store.public_view(resolved_settings),
+            "telegram_status": resolved_telegram_bot.status(),
+            "scheduler": scheduler.status(),
+        }
 
     @api.get("/api/mock-state")
     async def get_mock_state() -> dict[str, Any]:
