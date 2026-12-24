@@ -25,6 +25,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import Command
 
 from personal_agent.config.models import get_llm
+from personal_agent.config.runtime import RuntimeConfigStore
 from personal_agent.config.settings import Settings, get_settings
 from personal_agent.graphs.supervisor import build_supervisor_graph
 from personal_agent.integrations.mock import MockStore, get_mock_clients
@@ -52,9 +53,13 @@ class AgentRunner:
         settings: Settings | None = None,
         mock_store: MockStore | None = None,
         llm_factory: Callable[[str], BaseChatModel] | None = None,
+        runtime_config_store: RuntimeConfigStore | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.mock_store = mock_store or MockStore(self.settings.mock_state_path)
+        self.runtime_config_store = runtime_config_store or RuntimeConfigStore(
+            self.settings.runtime_config_path
+        )
         self._llm_factory = llm_factory
         self._exit_stack: AsyncExitStack | None = None
         self._checkpointer: AsyncSqliteSaver | None = None
@@ -86,9 +91,17 @@ class AgentRunner:
             raise
 
         email_client, jobs_client, jira_client = get_mock_clients(self.mock_store)
-        llm_factory = self._llm_factory or (
-            lambda role: get_llm(role, settings=self.settings)
-        )
+
+        def _dynamic_llm(role: str) -> BaseChatModel:
+            eff_settings = self.runtime_config_store.effective_settings(self.settings)
+            eff_cfg = self.runtime_config_store.resolve(self.settings)
+            return get_llm(
+                role,
+                settings=eff_settings,
+                overrides=eff_cfg.model_overrides or None,
+            )
+
+        llm_factory = self._llm_factory or _dynamic_llm
         self._graph = build_supervisor_graph(
             email_client=email_client,
             jobs_client=jobs_client,
