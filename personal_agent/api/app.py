@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from personal_agent.config.models import load_model_configs
@@ -160,6 +161,8 @@ def create_app(
         if not index_path.is_file():
             raise HTTPException(status_code=404, detail="Dashboard UI not found.")
         return FileResponse(index_path, media_type="text/html")
+
+    api.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     @api.post("/api/chat")
     async def chat(payload: ChatRequest) -> dict[str, Any]:

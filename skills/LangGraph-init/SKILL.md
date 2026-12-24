@@ -25,7 +25,7 @@ an existing project follows the evolving standard.
 - **Package Manager:** `uv` (`ghcr.io/astral-sh/uv:latest` inside Docker; `uv.lock` committed for frozen builds; `[tool.uv] package = false`)
 - **Agent Framework:** `langgraph`, `langgraph-checkpoint-sqlite`, `aiosqlite`, `langchain-core`, `langchain-openai`
 - **Multi-Model Routing:** **OpenRouter** by default (`ChatOpenAI(base_url="https://openrouter.ai/api/v1")`), configured declaratively per role in `config/models.yaml`, with optional extras (`gemini`, `anthropic`, `ollama`) loaded lazily
-- **Web & Scheduler:** `fastapi`, `uvicorn[standard]`, `apscheduler<4`, single-file vanilla HTML/CSS/JS dashboard (`api/static/index.html`)
+- **Web & Scheduler:** `fastapi`, `uvicorn[standard]`, `apscheduler<4`, zero-build modular vanilla HTML/CSS/JS dashboard (`api/static/{index.html,styles.css,app.js}`)
 - **Config & Validation:** `pydantic`, `pydantic-settings`, `pyyaml`, `python-dotenv`
 - **Quality & Testing (dev group):** `pytest`, `pytest-asyncio`, `httpx`, `ruff`
 
@@ -85,9 +85,11 @@ an existing project follows the evolving standard.
 │   │       └── graph.py              # ~35-50 lines of StateGraph wiring (one screen)
 │   └── api/
 │       ├── __init__.py
-│       ├── app.py                    # FastAPI factory create_app() + module-level app
-│       └── static/
-│           └── index.html            # Zero-build approval & trace dashboard
+│       ├── app.py                    # FastAPI factory create_app() + /static mount + app
+│       └── static/                   # Zero-build modular approval & trace dashboard
+│           ├── index.html            # Semantic app shell + anti-FOUC theme script
+│           ├── styles.css            # light-dark() design tokens & responsive layout
+│           └── app.js                # Hash router, theme controller & API state layer
 └── tests/                            # Flat test folder (easy to scan)
     ├── __init__.py
     ├── test_models.py
@@ -158,6 +160,7 @@ docker compose run --rm app pytest -v
 - **Deterministic Tests:** inject stub LLMs and `tmp_path` SQLite/MockStore so `pytest` never makes network calls or requires API keys.
 - **Secrets:** never commit `.env` or return API keys/tokens in API responses, UI fields, or logs (only booleans like `api_keys_configured` / `telegram_bot_token_configured`). UI-managed runtime overrides belong in gitignored `data/runtime_config.json` inside the persistent Docker volume (`write-only` secrets: blank input preserves existing, explicit `clear_<secret>` clears).
 - **Channel Allowlists:** messaging entry points (e.g., Telegram) must fail closed — an empty or unlisted user-ID allowlist denies all commands and approval callbacks.
+- **Zero-Build Modern Theming:** serve modular `api/static/{index.html,styles.css,app.js}` via FastAPI `StaticFiles` at `/static`; ship `<meta name="color-scheme" content="light dark">`, a tiny inline FOUC-prevention script reading `localStorage`, CSS `light-dark()` tokens with `@media (prefers-color-scheme: dark)` fallback and `@media (forced-colors: active)` safe borders, a 1-click quick toggle in the shell footer, and a 3-state System/Light/Dark control in Settings (synced via `storage` events).
 
 ---
 
@@ -172,6 +175,7 @@ docker compose run --rm app pytest -v
 ---
 
 ## 7. Changelog / Evolution
+- **v1.5.0 (2026-12-24) — Spec 004:** Split zero-build dashboard into modular `api/static/` (`index.html`, `styles.css`, `app.js`) served at `/static` and standardized modern theming (`<meta name="color-scheme" content="light dark">`, inline FOUC-prevention script, `light-dark()` tokens, `@media (prefers-color-scheme: dark)` fallback, `@media (forced-colors: active)` safe borders, quick toggle + 3-state System/Light/Dark in Settings).
 - **v1.4.0 (2026-12-24) — Spec 003:** Added single-file Telegram long-polling entry point (`telegram_bot.py` sharing `AgentRunner`, fail-closed allowlist, HITL inline buttons), persistent write-only `data/runtime_config.json` (`config/runtime.py`), and `GET`/`PUT /api/settings` with dashboard Settings tab.
 - **v1.3.0 (2026-12-23) — Spec 002:** Added reusable `tools/` layer (`build_<domain>_tools(client)` factory pattern, one file per domain), documented the `integrations/` vs `tools/` boundary, added agent-loop vs deterministic-node guidance, and wired read-only tools into `direct_chat` via LangGraph `ToolNode` + `tools_condition`.
 - **v1.2.0 (2026-12-23):** Added Docker Compose Watch (`develop.watch`) pattern: auto-rebuild on `pyproject.toml`/`uv.lock`/`Dockerfile`, `sync+restart` on `config/`, and `sync` on code/tests (`docker compose up --build --watch`).

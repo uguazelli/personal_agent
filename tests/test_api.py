@@ -40,6 +40,20 @@ def test_dashboard_models_and_mock_state_endpoints(tmp_path: Path) -> None:
         dash = client.get("/")
         assert dash.status_code == 200
         assert "text/html" in dash.headers["content-type"]
+        assert '<meta name="color-scheme" content="light dark"' in dash.text
+        assert "/static/styles.css" in dash.text
+        assert "/static/app.js" in dash.text
+
+        # GET /static/styles.css and /static/app.js
+        css_resp = client.get("/static/styles.css")
+        assert css_resp.status_code == 200
+        assert "text/css" in css_resp.headers["content-type"]
+        assert "light-dark(" in css_resp.text
+
+        js_resp = client.get("/static/app.js")
+        assert js_resp.status_code == 200
+        assert "javascript" in js_resp.headers["content-type"]
+        assert "THEME_STORAGE_KEY" in js_resp.text
 
         # GET /api/models (must never leak API key value)
         models_resp = client.get("/api/models")
