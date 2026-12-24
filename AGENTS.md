@@ -62,17 +62,17 @@ If a spec does not change the standard, explicitly write `Skill Impact: None` in
 ## Repository Map
 - `config/` — declarative runtime config (`models.yaml`, `profile.yaml`)
 - `docs/` — human documentation (`LEARNING_GUIDE.md`, `integrations.md`)
-- `specs/` — feature specifications (`TEMPLATE.md`, `001-project-organization-and-skill.md`)
+- `specs/` — feature specifications (`TEMPLATE.md`, `001`–`005`)
 - `skills/LangGraph-init/` — evolving project-standard skill (`SKILL.md`)
 - `personal_agent/` — main Python package:
   - `state.py` — pure LangGraph state schemas & trace reducer
   - `runner.py` — async SQLite checkpointer & `AgentRunner`
   - `scheduler.py` — APScheduler weekday cron jobs (with optional notification callback)
   - `telegram_bot.py` — optional single-file Telegram long-polling entry point (fail-closed allowlist + HITL inline buttons)
-  - `config/` — typed `.env` settings, `runtime.py` (`data/runtime_config.json` write-only overrides), profile loader & multi-model LLM factory
+  - `config/` — typed `.env` settings, `runtime.py` (`data/runtime_config.json` write-only overrides for Telegram, provider API keys & model routing), profile loader & multi-model LLM factory
   - `integrations/` — `Protocol` interfaces and mock adapters
   - `tools/` — reusable `@tool` factories (`email.py`, `jira.py`, one file per tool domain)
   - `graphs/` — `supervisor.py` (with `ToolNode` read-only chat loop) and 2-file subgraphs (`email_jobs/`, `jira/`)
-  - `api/` — FastAPI app and modular zero-build dashboard UI (`static/index.html`, `static/styles.css`, `static/app.js`)
+  - `api/` — FastAPI app and modular zero-build dashboard UI (`static/index.html`, `static/styles.css`, `static/app.js`, `static/favicon.svg`)
 - `tests/` — flat deterministic pytest suite
 - `.devcontainer/` — VS Code Dev Container attached to Docker Compose
