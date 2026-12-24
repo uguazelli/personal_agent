@@ -73,6 +73,6 @@ If a spec does not change the standard, explicitly write `Skill Impact: None` in
   - `integrations/` — `Protocol` interfaces and mock adapters
   - `tools/` — reusable `@tool` factories (`email.py`, `jira.py`, one file per tool domain)
   - `graphs/` — `supervisor.py` (with `ToolNode` read-only chat loop) and 2-file subgraphs (`email_jobs/`, `jira/`)
-  - `api/` — FastAPI app and single-file dashboard UI (`static/index.html`)
+  - `api/` — FastAPI app and modular zero-build dashboard UI (`static/index.html`, `static/styles.css`, `static/app.js`)
 - `tests/` — flat deterministic pytest suite
 - `.devcontainer/` — VS Code Dev Container attached to Docker Compose

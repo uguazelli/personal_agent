@@ -3,1737 +3,511 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Personal Agent Dashboard</title>
-  <style>
-    :root {
-      --bg: #0b0f14;
-      --surface: #111821;
-      --surface-2: #17212d;
-      --surface-3: #1e2a38;
-      --border: #253344;
-      --border-strong: #32465d;
-      --text: #e6edf3;
-      --text-muted: #8b9bb0;
-      --accent: #3b82f6;
-      --accent-hover: #60a5fa;
-      --emerald: #10b981;
-      --emerald-bg: rgba(16, 185, 129, 0.14);
-      --amber: #f59e0b;
-      --amber-bg: rgba(245, 158, 11, 0.14);
-      --rose: #ef4444;
-      --rose-bg: rgba(239, 68, 68, 0.14);
-      --sky: #38bdf8;
-      --sky-bg: rgba(56, 189, 248, 0.14);
-      --purple: #a78bfa;
-      --purple-bg: rgba(167, 139, 250, 0.14);
-      --radius: 10px;
-      --radius-sm: 6px;
-      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
-      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-    }
-
-    * { box-sizing: border-box; }
-
-    html, body {
-      margin: 0;
-      padding: 0;
-      background: var(--bg);
-      color: var(--text);
-      font-family: var(--font);
-      font-size: 14px;
-      line-height: 1.5;
-      min-height: 100vh;
-    }
-
-    /* Header */
-    .topbar {
-      position: sticky;
-      top: 0;
-      z-index: 20;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 12px 20px;
-      background: rgba(11, 15, 20, 0.92);
-      backdrop-filter: blur(8px);
-      border-bottom: 1px solid var(--border);
-    }
-
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-
-    .brand-mark {
-      width: 34px;
-      height: 34px;
-      border-radius: 8px;
-      background: linear-gradient(135deg, #2563eb, #10b981);
-      display: grid;
-      place-items: center;
-      font-weight: 700;
-      font-size: 15px;
-      color: #fff;
-      flex-shrink: 0;
-    }
-
-    .brand h1 {
-      margin: 0;
-      font-size: 16px;
-      font-weight: 600;
-      letter-spacing: -0.01em;
-    }
-
-    .brand-sub {
-      font-size: 12px;
-      color: var(--text-muted);
-    }
-
-    .topbar-actions {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 8px;
-    }
-
-    /* Buttons & badges */
-    button, .btn {
-      font-family: inherit;
-      font-size: 13px;
-      font-weight: 500;
-      color: var(--text);
-      background: var(--surface-2);
-      border: 1px solid var(--border-strong);
-      border-radius: var(--radius-sm);
-      padding: 7px 12px;
-      cursor: pointer;
-      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-    }
-
-    button:hover:not(:disabled) {
-      background: var(--surface-3);
-      border-color: #455f7d;
-    }
-
-    button:disabled {
-      opacity: 0.55;
-      cursor: not-allowed;
-    }
-
-    .btn-primary {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #fff;
-    }
-
-    .btn-primary:hover:not(:disabled) {
-      background: var(--accent-hover);
-      border-color: var(--accent-hover);
-    }
-
-    .btn-success {
-      background: var(--emerald);
-      border-color: var(--emerald);
-      color: #06251b;
-      font-weight: 600;
-    }
-
-    .btn-success:hover:not(:disabled) {
-      filter: brightness(1.08);
-    }
-
-    .btn-danger {
-      background: var(--rose-bg);
-      border-color: rgba(239, 68, 68, 0.45);
-      color: #fca5a5;
-    }
-
-    .btn-danger:hover:not(:disabled) {
-      background: rgba(239, 68, 68, 0.25);
-    }
-
-    .btn-sm {
-      padding: 4px 9px;
-      font-size: 12px;
-    }
-
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      padding: 2px 8px;
-      border-radius: 999px;
-      font-size: 11px;
-      font-weight: 600;
-      letter-spacing: 0.02em;
-      white-space: nowrap;
-      border: 1px solid transparent;
-    }
-
-    .badge-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: currentColor;
-    }
-
-    .badge-emerald { background: var(--emerald-bg); color: #6ee7b7; border-color: rgba(16, 185, 129, 0.3); }
-    .badge-amber { background: var(--amber-bg); color: #fcd34d; border-color: rgba(245, 158, 11, 0.3); }
-    .badge-rose { background: var(--rose-bg); color: #fca5a5; border-color: rgba(239, 68, 68, 0.3); }
-    .badge-sky { background: var(--sky-bg); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.3); }
-    .badge-purple { background: var(--purple-bg); color: #c4b5fd; border-color: rgba(167, 139, 250, 0.3); }
-    .badge-muted { background: var(--surface-2); color: var(--text-muted); border-color: var(--border); }
-
-    /* Layout */
-    .layout {
-      display: grid;
-      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-      gap: 16px;
-      max-width: 1480px;
-      margin: 0 auto;
-      padding: 16px 20px 32px;
-      align-items: start;
-    }
-
-    @media (max-width: 1024px) {
-      .layout { grid-template-columns: 1fr; }
-    }
-
-    .stack {
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-      min-width: 0;
-    }
-
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      overflow: hidden;
-      min-width: 0;
-    }
-
-    .card-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 12px 16px;
-      border-bottom: 1px solid var(--border);
-      background: rgba(255, 255, 255, 0.015);
-    }
-
-    .card-title {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 14px;
-      font-weight: 600;
-      margin: 0;
-    }
-
-    .card-body {
-      padding: 14px 16px;
-    }
-
-    /* Chat */
-    .chat-messages {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      max-height: 360px;
-      min-height: 180px;
-      overflow-y: auto;
-      padding: 14px 16px;
-    }
-
-    .chat-empty {
-      margin: auto;
-      text-align: center;
-      color: var(--text-muted);
-      font-size: 13px;
-      max-width: 380px;
-    }
-
-    .msg {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      padding: 10px 12px;
-      border-radius: var(--radius-sm);
-      border: 1px solid var(--border);
-      background: var(--surface-2);
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-
-    .msg-user {
-      align-self: flex-end;
-      background: rgba(59, 130, 246, 0.14);
-      border-color: rgba(59, 130, 246, 0.35);
-      max-width: 85%;
-    }
-
-    .msg-assistant {
-      align-self: flex-start;
-      max-width: 95%;
-    }
-
-    .msg-meta {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 6px;
-      font-size: 11px;
-      color: var(--text-muted);
-    }
-
-    .chat-form {
-      display: flex;
-      gap: 8px;
-      padding: 12px 16px;
-      border-top: 1px solid var(--border);
-      background: rgba(0, 0, 0, 0.18);
-    }
-
-    textarea, input[type="text"], input[type="number"] {
-      font-family: inherit;
-      font-size: 13px;
-      color: var(--text);
-      background: var(--bg);
-      border: 1px solid var(--border-strong);
-      border-radius: var(--radius-sm);
-      padding: 8px 10px;
-      outline: none;
-      width: 100%;
-    }
-
-    textarea:focus, input[type="text"]:focus, input[type="number"]:focus {
-      border-color: var(--accent);
-    }
-
-    .chat-form textarea {
-      resize: vertical;
-      min-height: 40px;
-      max-height: 120px;
-    }
-
-    /* Quick prompt chips */
-    .chips {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      padding: 0 16px 12px;
-    }
-
-    .chip {
-      font-size: 11px;
-      padding: 3px 9px;
-      border-radius: 999px;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      color: var(--text-muted);
-    }
-
-    .chip:hover {
-      color: var(--text);
-      border-color: var(--border-strong);
-    }
-
-    /* Approval Inbox */
-    .approval-card {
-      border: 1px solid rgba(245, 158, 11, 0.35);
-      background: rgba(245, 158, 11, 0.04);
-      border-radius: var(--radius-sm);
-      padding: 12px;
-      margin-bottom: 12px;
-    }
-
-    .approval-card:last-child { margin-bottom: 0; }
-
-    .approval-head {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      margin-bottom: 10px;
-    }
-
-    .approval-summary {
-      font-size: 13px;
-      color: var(--text);
-      margin: 0 0 10px;
-    }
-
-    .approval-item {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      padding: 10px;
-      margin-bottom: 8px;
-    }
-
-    .approval-item-head {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-bottom: 6px;
-      flex-wrap: wrap;
-    }
-
-    .approval-item label.check-wrap {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      cursor: pointer;
-      font-weight: 600;
-      font-size: 12px;
-    }
-
-    .approval-item input[type="checkbox"] {
-      width: 15px;
-      height: 15px;
-      accent-color: var(--emerald);
-      cursor: pointer;
-    }
-
-    .approval-item-meta {
-      font-size: 12px;
-      color: var(--text-muted);
-      margin-bottom: 6px;
-    }
-
-    .approval-item textarea {
-      min-height: 70px;
-      font-size: 12px;
-      resize: vertical;
-    }
-
-    .approval-actions {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      margin-top: 10px;
-    }
-
-    .warning-banner {
-      background: var(--amber-bg);
-      border: 1px solid rgba(245, 158, 11, 0.4);
-      color: #fde68a;
-      border-radius: var(--radius-sm);
-      padding: 8px 10px;
-      font-size: 12px;
-      margin-bottom: 10px;
-    }
-
-    .warning-banner ul {
-      margin: 4px 0 0;
-      padding-left: 18px;
-    }
-
-    /* Tables */
-    .table-wrap {
-      overflow-x: auto;
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-    }
-
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 12px;
-    }
-
-    th, td {
-      text-align: left;
-      padding: 8px 10px;
-      border-bottom: 1px solid var(--border);
-      vertical-align: top;
-    }
-
-    th {
-      background: var(--surface-2);
-      color: var(--text-muted);
-      font-weight: 600;
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-    }
-
-    tr:last-child td { border-bottom: none; }
-
-    /* Tabs */
-    .tabs {
-      display: flex;
-      gap: 4px;
-      padding: 8px 12px;
-      border-bottom: 1px solid var(--border);
-      background: rgba(255, 255, 255, 0.015);
-      overflow-x: auto;
-    }
-
-    .tab-btn {
-      background: transparent;
-      border: 1px solid transparent;
-      color: var(--text-muted);
-      padding: 6px 12px;
-      font-size: 13px;
-      border-radius: var(--radius-sm);
-    }
-
-    .tab-btn:hover {
-      color: var(--text);
-      background: var(--surface-2);
-    }
-
-    .tab-btn.active {
-      color: var(--text);
-      background: var(--surface-2);
-      border-color: var(--border-strong);
-    }
-
-    .tab-panel { display: none; padding: 14px 16px; }
-    .tab-panel.active { display: block; }
-
-    /* Runs list & trace */
-    .runs-list {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      max-height: 260px;
-      overflow-y: auto;
-      margin-bottom: 14px;
-    }
-
-    .run-row {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      padding: 9px 11px;
-      border-radius: var(--radius-sm);
-      border: 1px solid var(--border);
-      background: var(--surface-2);
-      cursor: pointer;
-      transition: border-color 0.15s, background 0.15s;
-    }
-
-    .run-row:hover { border-color: var(--border-strong); background: var(--surface-3); }
-    .run-row.selected { border-color: var(--accent); background: rgba(59, 130, 246, 0.08); }
-
-    .run-row-top {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 6px;
-    }
-
-    .run-row-msg {
-      font-size: 12px;
-      color: var(--text-muted);
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .trace-box {
-      border-top: 1px solid var(--border);
-      padding-top: 12px;
-    }
-
-    .trace-step {
-      position: relative;
-      padding: 8px 10px 8px 14px;
-      border-left: 2px solid var(--border-strong);
-      margin-left: 6px;
-      margin-bottom: 8px;
-      background: var(--bg);
-      border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-    }
-
-    .trace-step::before {
-      content: "";
-      position: absolute;
-      left: -5px;
-      top: 14px;
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--accent);
-    }
-
-    .trace-head {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 6px;
-      margin-bottom: 3px;
-    }
-
-    .trace-node {
-      font-family: var(--mono);
-      font-size: 12px;
-      font-weight: 600;
-      color: #93c5fd;
-    }
-
-    .trace-time {
-      margin-left: auto;
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--text-muted);
-    }
-
-    .trace-summary {
-      font-size: 12px;
-      color: var(--text);
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-
-    /* Stats grid */
-    .stats-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(95px, 1fr));
-      gap: 8px;
-      margin-bottom: 14px;
-    }
-
-    .stat {
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      padding: 8px 10px;
-    }
-
-    .stat-val {
-      font-size: 18px;
-      font-weight: 700;
-      line-height: 1.2;
-    }
-
-    .stat-lbl {
-      font-size: 11px;
-      color: var(--text-muted);
-    }
-
-    .section-label {
-      font-size: 11px;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      color: var(--text-muted);
-      margin: 12px 0 6px;
-    }
-
-    pre.json-view {
-      margin: 0;
-      padding: 10px;
-      border-radius: var(--radius-sm);
-      background: var(--bg);
-      border: 1px solid var(--border);
-      font-family: var(--mono);
-      font-size: 11.5px;
-      color: #cbd5e1;
-      overflow-x: auto;
-      max-height: 260px;
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-
-    details {
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      background: var(--surface-2);
-      margin-bottom: 8px;
-    }
-
-    summary {
-      padding: 8px 10px;
-      cursor: pointer;
-      font-size: 12px;
-      font-weight: 600;
-      user-select: none;
-    }
-
-    details[open] summary { border-bottom: 1px solid var(--border); }
-    details .details-body { padding: 8px; }
-
-    .mono { font-family: var(--mono); }
-    .muted { color: var(--text-muted); }
-    .empty { color: var(--text-muted); font-size: 13px; text-align: center; padding: 18px 8px; }
-
-    .toast-wrap {
-      position: fixed;
-      right: 18px;
-      bottom: 18px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      z-index: 50;
-      pointer-events: none;
-    }
-
-    .toast {
-      background: var(--surface-3);
-      border: 1px solid var(--border-strong);
-      color: var(--text);
-      padding: 9px 14px;
-      border-radius: var(--radius-sm);
-      font-size: 13px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-      pointer-events: auto;
-      max-width: 380px;
-    }
-
-    .toast.error { border-color: rgba(239, 68, 68, 0.6); color: #fecaca; }
-    .toast.success { border-color: rgba(16, 185, 129, 0.6); color: #a7f3d0; }
-
-    .log-item {
-      padding: 7px 9px;
-      border: 1px solid var(--border);
-      border-radius: var(--radius-sm);
-      background: var(--bg);
-      margin-bottom: 6px;
-      font-size: 12px;
-    }
-
-    .log-head {
-      display: flex;
-      justify-content: space-between;
-      gap: 8px;
-      margin-bottom: 2px;
-    }
-
-    .key-pills {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin-bottom: 12px;
-    }
-
-    .inline-link {
-      background: none;
-      border: none;
-      padding: 0;
-      color: var(--sky);
-      font-size: 11px;
-      cursor: pointer;
-      text-decoration: underline;
-    }
-
-    .inline-link:hover { background: none; color: #bae6fd; }
-  </style>
+  <meta name="color-scheme" content="light dark" />
+  <script>
+    try {
+      const saved = localStorage.getItem("color-scheme");
+      document.querySelector('meta[name="color-scheme"]').content =
+        saved === "light" || saved === "dark" ? saved : "light dark";
+    } catch {}
+  </script>
+  <title>Personal Agent</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="/static/app.js" defer></script>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <div class="brand-mark">PA</div>
-      <div>
-        <h1>Personal Agent</h1>
-        <div class="brand-sub">LangGraph Supervisor · Multi-Model · Human-in-the-Loop</div>
+  <div class="app-shell">
+    <!-- Mobile Top Bar (< 900px) -->
+    <header class="mobile-header">
+      <button
+        id="btnMobileMenu"
+        class="icon-btn"
+        type="button"
+        aria-label="Open navigation menu"
+        aria-controls="sidebar"
+        aria-expanded="false"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 6h16M4 12h16M4 18h16" />
+        </svg>
+      </button>
+      <div class="mobile-brand">
+        <span class="brand-mark brand-mark-sm" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <path d="M12 3l7 4v10l-7 4-7-4V7l7-4z" />
+            <path d="M12 8v8M8 10l4 2 4-2" />
+          </svg>
+        </span>
+        <span class="brand-name">Personal Agent</span>
       </div>
-    </div>
-    <div class="topbar-actions">
-      <span id="schedulerBadge" class="badge badge-muted" title="Scheduler status">
-        <span class="badge-dot"></span>
-        Scheduler: checking…
-      </span>
-      <button id="btnTriggerEmail" class="btn-primary" type="button">Check Emails &amp; Jobs</button>
-      <button id="btnTriggerJira" class="btn-primary" type="button">Fill Jira Hours</button>
-      <button id="btnResetMock" class="btn-danger" type="button">Reset Mock Data</button>
-    </div>
-  </header>
+      <button
+        id="btnThemeToggleMobile"
+        class="icon-btn"
+        type="button"
+        aria-label="Switch color theme"
+        data-theme-toggle
+      ></button>
+    </header>
 
-  <main class="layout">
-    <!-- Left column: Chat + Approval Inbox -->
-    <div class="stack">
-      <section class="card">
-        <div class="card-header">
-          <h2 class="card-title">
-            Supervisor Chat
-            <span id="activeThreadBadge" class="badge badge-muted" style="display:none;"></span>
-          </h2>
-          <button id="btnNewThread" class="btn-sm" type="button">New Thread</button>
+    <div id="sidebarBackdrop" class="sidebar-backdrop" hidden></div>
+
+    <!-- Fixed Left Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Workspace sidebar">
+      <div class="sidebar-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <path d="M12 3l7 4v10l-7 4-7-4V7l7-4z" />
+            <path d="M12 8v8M8 10l4 2 4-2" />
+          </svg>
+        </span>
+        <div class="brand-text">
+          <div class="brand-name">Personal Agent</div>
+          <div class="brand-sub">LangGraph Workspace</div>
         </div>
-        <div id="chatMessages" class="chat-messages">
-          <div class="chat-empty">
-            Ask the supervisor to triage emails &amp; job leads, propose Jira worklogs, or answer any question directly.
+        <button
+          id="btnCloseSidebar"
+          class="icon-btn mobile-only"
+          type="button"
+          aria-label="Close navigation menu"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Workspace navigation">
+        <a href="#chat" class="nav-item" data-nav="chat" aria-current="page">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          </svg>
+          <span>Chat</span>
+        </a>
+        <a href="#approvals" class="nav-item" data-nav="approvals">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M9 11l3 3L22 4" />
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+          </svg>
+          <span>Approvals</span>
+          <span id="navApprovalBadge" class="nav-badge" hidden>0</span>
+        </a>
+        <a href="#runs" class="nav-item" data-nav="runs">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+          </svg>
+          <span>Runs &amp; Trace</span>
+        </a>
+        <a href="#models" class="nav-item" data-nav="models">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1" />
+            <rect x="14" y="3" width="7" height="7" rx="1" />
+            <rect x="3" y="14" width="7" height="7" rx="1" />
+            <rect x="14" y="14" width="7" height="7" rx="1" />
+          </svg>
+          <span>Models &amp; Mock</span>
+        </a>
+        <a href="#settings" class="nav-item" data-nav="settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+          <span>Settings</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-group">
+        <div class="sidebar-group-label">Quick Triggers</div>
+        <button id="btnTriggerEmail" class="trigger-btn trigger-btn-primary" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="2" y="4" width="20" height="16" rx="2" />
+            <path d="M22 6l-10 7L2 6" />
+          </svg>
+          <span class="trigger-label">Check Emails &amp; Jobs</span>
+        </button>
+        <button id="btnTriggerJira" class="trigger-btn" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 7v5l3 2" />
+          </svg>
+          <span class="trigger-label">Fill Jira Hours</span>
+        </button>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="status-list" aria-label="Service status">
+          <div class="status-row" id="sidebarSchedulerStatus" title="Scheduler status">
+            <span class="status-dot status-dot-muted" aria-hidden="true"></span>
+            <span class="status-text">Scheduler: checking…</span>
+          </div>
+          <div class="status-row" id="sidebarTelegramStatus" title="Telegram bot status">
+            <span class="status-dot status-dot-muted" aria-hidden="true"></span>
+            <span class="status-text">Telegram: checking…</span>
           </div>
         </div>
-        <div class="chips">
-          <button class="chip" type="button" data-prompt="Check my unread emails and matching job leads, and draft replies or applications.">Triage emails &amp; jobs</button>
-          <button class="chip" type="button" data-prompt="Propose my Jira worklogs for today based on my assigned issues.">Propose Jira hours</button>
-          <button class="chip" type="button" data-prompt="Give me a quick overview of what you can help me automate.">What can you do?</button>
-        </div>
-        <form id="chatForm" class="chat-form">
-          <textarea id="chatInput" rows="2" placeholder="Message the supervisor… (Enter to send, Shift+Enter for newline)"></textarea>
-          <button id="btnSendChat" class="btn-primary" type="submit">Send</button>
-        </form>
-      </section>
+        <button
+          id="btnThemeToggle"
+          class="theme-toggle-btn"
+          type="button"
+          aria-label="Switch color theme"
+          data-theme-toggle
+        ></button>
+      </div>
+    </aside>
 
-      <section class="card">
-        <div class="card-header">
-          <h2 class="card-title">
-            Approval Inbox
-            <span id="approvalCountBadge" class="badge badge-muted">0 pending</span>
-          </h2>
-          <button id="btnRefreshApprovals" class="btn-sm" type="button">Refresh</button>
-        </div>
-        <div id="approvalInbox" class="card-body">
-          <div class="empty">No paused runs waiting for approval.</div>
-        </div>
-      </section>
-    </div>
-
-    <!-- Right column: Tabbed Inspector -->
-    <div class="stack">
-      <section class="card">
-        <div class="tabs" role="tablist">
-          <button class="tab-btn active" type="button" data-tab="runs">Runs &amp; Trace</button>
-          <button class="tab-btn" type="button" data-tab="models">Model Routing</button>
-          <button class="tab-btn" type="button" data-tab="mock">Mock State &amp; Log</button>
-          <button class="tab-btn" type="button" data-tab="settings">Settings</button>
-        </div>
-
-        <!-- Tab: Runs & Trace -->
-        <div id="tab-runs" class="tab-panel active">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <span class="section-label" style="margin:0;">Recent Runs</span>
-            <button id="btnRefreshRuns" class="btn-sm" type="button">Refresh</button>
+    <!-- Main Focused Workspace Canvas -->
+    <main class="main-canvas">
+      <!-- View 1: Chat -->
+      <section id="view-chat" class="view active" data-view="chat" aria-labelledby="heading-chat">
+        <header class="view-header">
+          <div class="view-header-text">
+            <h1 id="heading-chat" class="view-title">
+              Chat
+              <span id="activeThreadBadge" class="badge badge-muted mono" hidden></span>
+            </h1>
+            <p class="view-subtitle">Route requests through the multi-model supervisor.</p>
           </div>
-          <div id="runsList" class="runs-list">
-            <div class="empty">No runs yet.</div>
+          <div class="view-header-actions">
+            <button id="btnNewThread" class="btn btn-sm" type="button">New thread</button>
           </div>
-          <div id="traceInspector" class="trace-box">
-            <div class="empty">Select a run to inspect its node-by-node trace.</div>
-          </div>
-        </div>
+        </header>
 
-        <!-- Tab: Model Routing -->
-        <div id="tab-models" class="tab-panel">
-          <div class="section-label" style="margin-top:0;">API Keys Configured (never shown)</div>
-          <div id="apiKeysPanel" class="key-pills"></div>
-
-          <div class="section-label">Active Role Routing</div>
-          <div id="modelsTableWrap" class="table-wrap">
-            <div class="empty">Loading models…</div>
-          </div>
-
-          <div class="section-label" style="margin-top:16px;">APScheduler Jobs</div>
-          <div id="schedulerTableWrap" class="table-wrap">
-            <div class="empty">Loading scheduler…</div>
-          </div>
-        </div>
-
-        <!-- Tab: Mock State & Action Log -->
-        <div id="tab-mock" class="tab-panel">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <span class="section-label" style="margin:0;">Summary</span>
-            <button id="btnRefreshMock" class="btn-sm" type="button">Refresh</button>
-          </div>
-          <div id="mockStats" class="stats-grid"></div>
-
-          <div class="section-label">Action Log (newest first)</div>
-          <div id="actionLogList" style="max-height:240px;overflow-y:auto;margin-bottom:12px;"></div>
-
-          <div class="section-label">State Inspector</div>
-          <div id="mockDetails"></div>
-        </div>
-
-        <!-- Tab: Settings (write-only secrets) -->
-        <div id="tab-settings" class="tab-panel">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-            <span class="section-label" style="margin:0;">Telegram &amp; Runtime Settings</span>
-            <span id="tgStatusBadge" class="badge badge-muted">
-              <span class="badge-dot"></span>Telegram: checking…
-            </span>
-          </div>
-          <div id="tgErrorBanner" class="warning-banner" style="display:none;"></div>
-          <form id="settingsForm" style="display:flex;flex-direction:column;gap:12px;">
-            <label class="check-wrap">
-              <input type="checkbox" id="setTgEnabled" />
-              <span>Enable Telegram Bot (long polling)</span>
-            </label>
-            <div>
-              <label for="setTgToken" class="section-label" style="display:block;margin-top:0;">
-                Telegram Bot Token <span class="muted">(write-only — never shown back)</span>
-              </label>
-              <div style="display:flex;gap:8px;align-items:center;">
-                <input type="password" id="setTgToken" autocomplete="off" placeholder="Paste token from @BotFather" style="flex:1;" />
-                <button id="btnClearTgToken" type="button" class="btn-danger btn-sm">Clear</button>
+        <div class="chat-layout">
+          <div id="chatMessages" class="chat-stream" role="log" aria-live="polite">
+            <div class="chat-empty">
+              <div class="empty-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24">
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                </svg>
               </div>
-              <div id="tgTokenHint" class="muted" style="font-size:11.5px;margin-top:4px;"></div>
+              <h2 class="empty-title">What would you like to delegate?</h2>
+              <p class="empty-desc">
+                The supervisor routes messages to specialized subgraphs and pauses before every external write for your approval.
+              </p>
+              <div class="starter-grid">
+                <button class="starter-card" type="button" data-prompt="Check my unread emails and matching job leads, and draft replies or applications.">
+                  <span class="starter-title">Triage emails &amp; jobs</span>
+                  <span class="starter-desc">Classify unread inbox items and draft replies or job applications.</span>
+                </button>
+                <button class="starter-card" type="button" data-prompt="Propose my Jira worklogs for today based on my assigned issues.">
+                  <span class="starter-title">Propose Jira hours</span>
+                  <span class="starter-desc">Draft today's worklog entries with validation guardrails.</span>
+                </button>
+                <button class="starter-card" type="button" data-prompt="What Jira tickets are currently assigned to me?">
+                  <span class="starter-title">Assigned Jira tickets</span>
+                  <span class="starter-desc">Run a read-only lookup across your active tickets.</span>
+                </button>
+              </div>
             </div>
-            <div>
-              <label for="setTgAllowed" class="section-label" style="display:block;margin-top:0;">
-                Allowed Telegram User IDs <span class="muted">(comma-separated, fail-closed)</span>
-              </label>
-              <input type="text" id="setTgAllowed" class="mono" placeholder="e.g. 123456789,987654321" style="width:100%;" />
+          </div>
+
+          <div class="composer-shell">
+            <form id="chatForm" class="composer-form">
+              <label for="chatInput" class="sr-only">Message the supervisor</label>
+              <textarea
+                id="chatInput"
+                rows="2"
+                placeholder="Ask the supervisor to triage emails, propose Jira hours, or answer a question…"
+              ></textarea>
+              <div class="composer-bar">
+                <span class="composer-hint">Enter to send · Shift+Enter for newline</span>
+                <button id="btnSendChat" class="btn btn-primary btn-sm" type="submit">Send</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 2: Approvals -->
+      <section id="view-approvals" class="view" data-view="approvals" aria-labelledby="heading-approvals" hidden>
+        <header class="view-header">
+          <div class="view-header-text">
+            <h1 id="heading-approvals" class="view-title">
+              Approvals
+              <span id="approvalCountBadge" class="badge badge-muted">0 pending</span>
+            </h1>
+            <p class="view-subtitle">Review and edit proposed actions before execution.</p>
+          </div>
+          <div class="view-header-actions">
+            <button id="btnRefreshApprovals" class="btn btn-sm" type="button">Refresh</button>
+          </div>
+        </header>
+
+        <div class="view-body view-body-narrow">
+          <div id="approvalInbox"></div>
+        </div>
+      </section>
+
+      <!-- View 3: Runs & Trace -->
+      <section id="view-runs" class="view" data-view="runs" aria-labelledby="heading-runs" hidden>
+        <header class="view-header">
+          <div class="view-header-text">
+            <h1 id="heading-runs" class="view-title">Runs &amp; Trace</h1>
+            <p class="view-subtitle">Inspect execution history, models invoked, and node-by-node timelines.</p>
+          </div>
+          <div class="view-header-actions">
+            <button id="btnRefreshRuns" class="btn btn-sm" type="button">Refresh</button>
+          </div>
+        </header>
+
+        <div class="view-body runs-split">
+          <div class="panel runs-list-panel">
+            <div class="panel-header">
+              <span class="panel-title">History</span>
+              <div class="filter-pills" role="group" aria-label="Filter runs">
+                <button type="button" class="filter-pill active" data-run-filter="all">All</button>
+                <button type="button" class="filter-pill" data-run-filter="waiting_approval">Waiting</button>
+                <button type="button" class="filter-pill" data-run-filter="completed">Completed</button>
+                <button type="button" class="filter-pill" data-run-filter="scheduler">Scheduler</button>
+              </div>
             </div>
-            <label class="check-wrap">
-              <input type="checkbox" id="setSchedEnabled" />
-              <span>Enable Weekday Scheduler (09:00 &amp; 17:30)</span>
-            </label>
-            <div>
-              <label for="setTimezone" class="section-label" style="display:block;margin-top:0;">Timezone</label>
-              <input type="text" id="setTimezone" class="mono" placeholder="America/Sao_Paulo" style="width:100%;" />
+            <div id="runsList" class="runs-list">
+              <div class="empty-inline">No runs yet.</div>
             </div>
-            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
-              <button id="btnReloadSettings" type="button" class="btn-sm">Reload</button>
-              <button id="btnSaveSettings" type="submit" class="btn-success btn-sm">Save &amp; Apply</button>
+          </div>
+
+          <div class="panel trace-panel">
+            <div id="traceInspector" class="trace-inspector">
+              <div class="empty-inline">Select a run to inspect its node-by-node trace.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 4: Models & Mock Data -->
+      <section id="view-models" class="view" data-view="models" aria-labelledby="heading-models" hidden>
+        <header class="view-header">
+          <div class="view-header-text">
+            <h1 id="heading-models" class="view-title">Models &amp; Mock</h1>
+            <p class="view-subtitle">OpenRouter role routing, weekday schedules, and sandbox state.</p>
+          </div>
+          <div class="view-header-actions">
+            <button id="btnRefreshModelsMock" class="btn btn-sm" type="button">Refresh</button>
+            <button id="btnResetMock" class="btn btn-danger btn-sm" type="button">Reset mock data</button>
+          </div>
+        </header>
+
+        <div class="view-body">
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">API Keys Configured</h2>
+                <p class="panel-desc">Boolean status only — secret values are never exposed.</p>
+              </div>
+            </div>
+            <div class="panel-body">
+              <div id="apiKeysPanel" class="key-pills"></div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Active Role Routing</h2>
+                <p class="panel-desc">Loaded from <code class="mono">config/models.yaml</code>.</p>
+              </div>
+            </div>
+            <div id="modelsTableWrap" class="table-wrap">
+              <div class="empty-inline">Loading models…</div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">APScheduler Jobs</h2>
+                <p class="panel-desc">Weekday cron tasks configured against the runner.</p>
+              </div>
+            </div>
+            <div id="schedulerTableWrap" class="table-wrap">
+              <div class="empty-inline">Loading scheduler…</div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Mock State Summary</h2>
+                <p class="panel-desc">Local sandbox store backing email, jobs, and Jira adapters.</p>
+              </div>
+            </div>
+            <div class="panel-body">
+              <div id="mockStats" class="stats-grid"></div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Action Log</h2>
+                <p class="panel-desc">Side effects executed by mock adapters (newest first).</p>
+              </div>
+            </div>
+            <div class="panel-body">
+              <div id="actionLogList" class="action-log-list"></div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">State Inspector</h2>
+                <p class="panel-desc">Raw JSON snapshot per collection.</p>
+              </div>
+            </div>
+            <div class="panel-body">
+              <div id="mockDetails" class="details-stack"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 5: Settings -->
+      <section id="view-settings" class="view" data-view="settings" aria-labelledby="heading-settings" hidden>
+        <header class="view-header">
+          <div class="view-header-text">
+            <h1 id="heading-settings" class="view-title">Settings</h1>
+            <p class="view-subtitle">Appearance, Telegram bot integration, and weekday scheduling.</p>
+          </div>
+          <div class="view-header-actions">
+            <button id="btnReloadSettings" class="btn btn-sm" type="button">Reload</button>
+          </div>
+        </header>
+
+        <div class="view-body view-body-narrow">
+          <!-- Appearance Card -->
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h2 class="panel-title">Appearance</h2>
+                <p class="panel-desc">Choose how the workspace adapts to light and dark themes.</p>
+              </div>
+            </div>
+            <div class="panel-body">
+              <div class="segmented" role="radiogroup" aria-label="Color theme">
+                <button
+                  type="button"
+                  class="segmented-btn"
+                  role="radio"
+                  aria-checked="true"
+                  data-theme-choice="system"
+                  id="themeChoiceSystem"
+                >
+                  System
+                </button>
+                <button
+                  type="button"
+                  class="segmented-btn"
+                  role="radio"
+                  aria-checked="false"
+                  data-theme-choice="light"
+                >
+                  Light
+                </button>
+                <button
+                  type="button"
+                  class="segmented-btn"
+                  role="radio"
+                  aria-checked="false"
+                  data-theme-choice="dark"
+                >
+                  Dark
+                </button>
+              </div>
+              <p id="themeChoiceHint" class="field-hint" style="margin-top:10px;"></p>
+            </div>
+          </div>
+
+          <!-- Runtime Settings Form (Telegram + Scheduler) -->
+          <form id="settingsForm" class="settings-form">
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">Telegram Bot</h2>
+                  <p class="panel-desc">Optional long-polling bot with fail-closed allowlist and HITL buttons.</p>
+                </div>
+                <span id="tgStatusBadge" class="badge badge-muted">
+                  <span class="badge-dot" aria-hidden="true"></span>
+                  <span>Checking…</span>
+                </span>
+              </div>
+              <div class="panel-body form-stack">
+                <div id="tgErrorBanner" class="warning-banner" hidden></div>
+
+                <label class="toggle-row" for="setTgEnabled">
+                  <input type="checkbox" id="setTgEnabled" />
+                  <span>
+                    <strong>Enable Telegram bot</strong>
+                    <span class="toggle-desc">Starts long polling when token and allowed user IDs are set.</span>
+                  </span>
+                </label>
+
+                <div class="field">
+                  <label class="field-label" for="setTgToken">
+                    Telegram Bot Token <span class="muted">(write-only — never returned)</span>
+                  </label>
+                  <div class="input-row">
+                    <input
+                      type="password"
+                      id="setTgToken"
+                      autocomplete="off"
+                      placeholder="Paste token from @BotFather"
+                    />
+                    <button id="btnClearTgToken" type="button" class="btn btn-danger btn-sm">Clear</button>
+                  </div>
+                  <div id="tgTokenHint" class="field-hint"></div>
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="setTgAllowed">
+                    Allowed Telegram User IDs <span class="muted">(comma-separated, fail-closed)</span>
+                  </label>
+                  <input
+                    type="text"
+                    id="setTgAllowed"
+                    class="mono"
+                    placeholder="e.g. 123456789,987654321"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">Scheduler</h2>
+                  <p class="panel-desc">Runs email/job triage at 09:00 and Jira proposals at 17:30 on weekdays.</p>
+                </div>
+              </div>
+              <div class="panel-body form-stack">
+                <label class="toggle-row" for="setSchedEnabled">
+                  <input type="checkbox" id="setSchedEnabled" />
+                  <span>
+                    <strong>Enable weekday scheduler</strong>
+                    <span class="toggle-desc">Applies immediately without restarting the container.</span>
+                  </span>
+                </label>
+
+                <div class="field">
+                  <label class="field-label" for="setTimezone">Timezone</label>
+                  <input
+                    type="text"
+                    id="setTimezone"
+                    class="mono"
+                    placeholder="America/Sao_Paulo"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div class="form-footer">
+              <button id="btnSaveSettings" type="submit" class="btn btn-primary">Save &amp; Apply</button>
             </div>
           </form>
         </div>
       </section>
-    </div>
-  </main>
+    </main>
+  </div>
 
-  <div id="toastWrap" class="toast-wrap"></div>
-
-  <script>
-    (() => {
-      const state = {
-        activeThreadId: null,
-        chatMessages: [],
-        runs: [],
-        selectedRunId: null,
-        selectedRunDetail: null,
-      };
-
-      const el = (id) => document.getElementById(id);
-
-      function escapeHtml(value) {
-        return String(value ?? "")
-          .replace(/&/g, "&amp;")
-          .replace(/</g, "&lt;")
-          .replace(/>/g, "&gt;")
-          .replace(/"/g, "&quot;")
-          .replace(/'/g, "&#39;");
-      }
-
-      function shortId(id) {
-        if (!id) return "";
-        return id.length > 10 ? id.slice(0, 8) : id;
-      }
-
-      function fmtTime(iso) {
-        if (!iso) return "—";
-        const d = new Date(iso);
-        if (Number.isNaN(d.getTime())) return String(iso);
-        return d.toLocaleString(undefined, {
-          month: "short",
-          day: "numeric",
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-        });
-      }
-
-      function toast(message, kind = "info") {
-        const wrap = el("toastWrap");
-        const node = document.createElement("div");
-        node.className = `toast ${kind}`;
-        node.textContent = message;
-        wrap.appendChild(node);
-        setTimeout(() => {
-          node.style.opacity = "0";
-          setTimeout(() => node.remove(), 200);
-        }, 3800);
-      }
-
-      async function apiFetch(url, options = {}) {
-        const res = await fetch(url, {
-          headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-          ...options,
-        });
-        const text = await res.text();
-        let data = null;
-        try {
-          data = text ? JSON.parse(text) : null;
-        } catch {
-          data = { detail: text || res.statusText };
-        }
-        if (!res.ok) {
-          throw new Error((data && data.detail) || `HTTP ${res.status}`);
-        }
-        return data;
-      }
-
-      function statusBadge(status) {
-        if (status === "completed") {
-          return `<span class="badge badge-emerald"><span class="badge-dot"></span>completed</span>`;
-        }
-        if (status === "waiting_approval") {
-          return `<span class="badge badge-amber"><span class="badge-dot"></span>waiting_approval</span>`;
-        }
-        return `<span class="badge badge-muted">${escapeHtml(status || "unknown")}</span>`;
-      }
-
-      function intentBadge(intent) {
-        if (!intent) return "";
-        const map = {
-          email_jobs: "badge-sky",
-          jira_hours: "badge-purple",
-          direct_chat: "badge-muted",
-        };
-        return `<span class="badge ${map[intent] || "badge-muted"}">${escapeHtml(intent)}</span>`;
-      }
-
-      function sourceBadge(source) {
-        if (!source) return "";
-        return source === "scheduler"
-          ? `<span class="badge badge-purple">scheduler</span>`
-          : `<span class="badge badge-muted">${escapeHtml(source)}</span>`;
-      }
-
-      function setActiveThread(threadId) {
-        state.activeThreadId = threadId || null;
-        const badge = el("activeThreadBadge");
-        if (state.activeThreadId) {
-          badge.style.display = "inline-flex";
-          badge.textContent = `thread: ${shortId(state.activeThreadId)}`;
-          badge.title = state.activeThreadId;
-        } else {
-          badge.style.display = "none";
-        }
-      }
-
-      function renderChat() {
-        const container = el("chatMessages");
-        if (state.chatMessages.length === 0) {
-          container.innerHTML = `<div class="chat-empty">Ask the supervisor to triage emails &amp; job leads, propose Jira worklogs, or answer any question directly.</div>`;
-          return;
-        }
-        container.innerHTML = state.chatMessages
-          .map((m) => {
-            if (m.role === "user") {
-              return `
-                <div class="msg msg-user">
-                  <div class="msg-meta"><span>You</span><span>${escapeHtml(fmtTime(m.time))}</span></div>
-                  <div>${escapeHtml(m.text)}</div>
-                </div>`;
-            }
-            return `
-              <div class="msg msg-assistant">
-                <div class="msg-meta">
-                  <span>Supervisor</span>
-                  ${statusBadge(m.status)}
-                  ${intentBadge(m.intent)}
-                  ${m.thread_id ? `<button type="button" class="inline-link" data-inspect-run="${escapeHtml(m.thread_id)}">Inspect trace</button>` : ""}
-                </div>
-                <div>${escapeHtml(m.text || "(no response)")}</div>
-              </div>`;
-          })
-          .join("");
-        container.scrollTop = container.scrollHeight;
-      }
-
-      function renderApprovalInbox() {
-        const box = el("approvalInbox");
-        const waiting = state.runs.filter((r) => r.status === "waiting_approval");
-        const badge = el("approvalCountBadge");
-        badge.textContent = `${waiting.length} pending`;
-        badge.className = waiting.length > 0 ? "badge badge-amber" : "badge badge-muted";
-
-        if (waiting.length === 0) {
-          box.innerHTML = `<div class="empty">No paused runs waiting for approval.</div>`;
-          return;
-        }
-
-        box.innerHTML = waiting.map((run) => renderApprovalCard(run)).join("");
-
-        // Wire live hour totals for Jira tables
-        box.querySelectorAll("[data-jira-card]").forEach((card) => {
-          const updateTotal = () => {
-            let sum = 0;
-            card.querySelectorAll("tr[data-jira-row]").forEach((tr) => {
-              const inc = tr.querySelector(".jira-include");
-              const hrs = parseFloat(tr.querySelector(".jira-hours").value);
-              if ((!inc || inc.checked) && !Number.isNaN(hrs)) {
-                sum += hrs;
-              }
-            });
-            const target = card.querySelector(".jira-total");
-            if (target) target.textContent = `${sum.toFixed(2)} h`;
-          };
-          card.addEventListener("input", updateTotal);
-          card.addEventListener("change", updateTotal);
-          updateTotal();
-        });
-      }
-
-      function renderApprovalCard(run) {
-        const intr = run.pending_interrupt || {};
-        const type = intr.type || "generic";
-        const tid = escapeHtml(run.thread_id);
-
-        const header = `
-          <div class="approval-head">
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              ${statusBadge(run.status)}
-              ${intentBadge(run.intent)}
-              ${sourceBadge(run.source)}
-              <span class="mono muted" style="font-size:11px;" title="${tid}">${shortId(run.thread_id)}</span>
-            </div>
-            <button type="button" class="btn-sm" data-inspect-run="${tid}">View Trace</button>
-          </div>
-          <p class="approval-summary">${escapeHtml(intr.summary || run.assistant_message || "Review and approve pending actions.")}</p>
-        `;
-
-        if (type === "email_jobs_approval" && Array.isArray(intr.items)) {
-          const itemsHtml = intr.items
-            .map((item, idx) => {
-              const isEmail = item.kind === "email_reply";
-              const kindBadge = isEmail
-                ? `<span class="badge badge-sky">Email Reply</span>`
-                : `<span class="badge badge-purple">Job Application</span>`;
-              const title = isEmail
-                ? `${item.subject || "(no subject)"} → ${item.to || item.sender || ""}`
-                : `${item.title || ""} @ ${item.company || ""}`;
-              const draftText = isEmail
-                ? (item.body ?? item.draft ?? item.text ?? "")
-                : (item.cover_note ?? item.body ?? item.draft ?? item.text ?? "");
-              const metaExtra = isEmail && item.email_id
-                ? `Email ID: ${escapeHtml(item.email_id)}`
-                : item.job_id
-                  ? `Job ID: ${escapeHtml(item.job_id)}`
-                  : "";
-              return `
-                <div class="approval-item" data-ej-item data-item-id="${escapeHtml(item.id)}" data-item-kind="${escapeHtml(item.kind || "")}">
-                  <div class="approval-item-head">
-                    <label class="check-wrap">
-                      <input type="checkbox" class="ej-approved" checked />
-                      <span>Approve</span>
-                    </label>
-                    ${kindBadge}
-                    <span style="font-size:12px;font-weight:600;">${escapeHtml(title || `Item ${idx + 1}`)}</span>
-                  </div>
-                  ${metaExtra ? `<div class="approval-item-meta">${metaExtra}</div>` : ""}
-                  <textarea class="ej-text" placeholder="Editable ${isEmail ? "reply body" : "cover note"}…">${escapeHtml(draftText)}</textarea>
-                </div>`;
-            })
-            .join("");
-
-          return `
-            <div class="approval-card" data-thread-id="${tid}" data-ej-card>
-              ${header}
-              ${itemsHtml || `<div class="empty">No items in payload.</div>`}
-              <div class="approval-actions">
-                <button type="button" class="btn-danger btn-sm" data-reject-all="${tid}">Reject All</button>
-                <button type="button" class="btn-success btn-sm" data-submit-ej="${tid}">Submit Decision</button>
-              </div>
-            </div>`;
-        }
-
-        if (type === "jira_worklog_approval" && Array.isArray(intr.entries)) {
-          const warnings = Array.isArray(intr.warnings) ? intr.warnings : [];
-          const warningsHtml = warnings.length
-            ? `<div class="warning-banner"><strong>Validation warnings</strong><ul>${warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul></div>`
-            : "";
-
-          const rowsHtml = intr.entries
-            .map((entry) => `
-              <tr data-jira-row data-entry-id="${escapeHtml(entry.id || "")}" data-entry-date="${escapeHtml(entry.date || intr.date || "")}">
-                <td style="width:36px;text-align:center;">
-                  <input type="checkbox" class="jira-include" checked title="Include this worklog" />
-                </td>
-                <td style="width:115px;">
-                  <input type="text" class="jira-key mono" value="${escapeHtml(entry.issue_key || "")}" />
-                </td>
-                <td style="width:82px;">
-                  <input type="number" class="jira-hours" step="0.25" min="0" value="${escapeHtml(entry.hours ?? 0)}" />
-                </td>
-                <td>
-                  <input type="text" class="jira-comment" value="${escapeHtml(entry.comment || "")}" />
-                </td>
-              </tr>`)
-            .join("");
-
-          return `
-            <div class="approval-card" data-thread-id="${tid}" data-jira-card data-jira-date="${escapeHtml(intr.date || "")}">
-              ${header}
-              <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px;">
-                Date: <strong class="mono">${escapeHtml(intr.date || "today")}</strong>
-                &nbsp;·&nbsp; Selected total: <strong class="jira-total mono">0.00 h</strong>
-              </div>
-              ${warningsHtml}
-              <div class="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th></th>
-                      <th>Issue Key</th>
-                      <th>Hours</th>
-                      <th>Comment</th>
-                    </tr>
-                  </thead>
-                  <tbody>${rowsHtml}</tbody>
-                </table>
-              </div>
-              <div class="approval-actions">
-                <button type="button" class="btn-danger btn-sm" data-reject-all="${tid}">Reject All</button>
-                <button type="button" class="btn-success btn-sm" data-submit-jira="${tid}">Approve &amp; Log</button>
-              </div>
-            </div>`;
-        }
-
-        // Generic fallback for any unexpected interrupt shape
-        return `
-          <div class="approval-card" data-thread-id="${tid}" data-generic-card>
-            ${header}
-            <pre class="json-view">${escapeHtml(JSON.stringify(intr, null, 2))}</pre>
-            <div class="section-label">Decision JSON (optional edit)</div>
-            <textarea class="generic-decision mono" rows="3">{"approved": true}</textarea>
-            <div class="approval-actions">
-              <button type="button" class="btn-danger btn-sm" data-reject-all="${tid}">Reject</button>
-              <button type="button" class="btn-success btn-sm" data-submit-generic="${tid}">Approve</button>
-            </div>
-          </div>`;
-      }
-
-      function renderRunsList() {
-        const list = el("runsList");
-        if (!state.runs.length) {
-          list.innerHTML = `<div class="empty">No runs yet.</div>`;
-          return;
-        }
-        list.innerHTML = state.runs
-          .map((r) => {
-            const sel = r.thread_id === state.selectedRunId ? "selected" : "";
-            const preview = (r.assistant_message || (r.pending_interrupt && r.pending_interrupt.summary) || "(no output)").replace(/\s+/g, " ");
-            return `
-              <div class="run-row ${sel}" data-select-run="${escapeHtml(r.thread_id)}">
-                <div class="run-row-top">
-                  <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-                    ${statusBadge(r.status)}
-                    ${intentBadge(r.intent)}
-                    ${sourceBadge(r.source)}
-                  </div>
-                  <span class="mono muted" style="font-size:11px;">${escapeHtml(fmtTime(r.updated_at))}</span>
-                </div>
-                <div class="run-row-msg">${escapeHtml(preview)}</div>
-              </div>`;
-          })
-          .join("");
-      }
-
-      function renderTraceInspector() {
-        const box = el("traceInspector");
-        const run = state.selectedRunDetail;
-        if (!run) {
-          box.innerHTML = `<div class="empty">Select a run to inspect its node-by-node trace.</div>`;
-          return;
-        }
-        const trace = Array.isArray(run.trace) ? run.trace : [];
-        const traceHtml = trace.length
-          ? trace
-              .map((step) => `
-                <div class="trace-step">
-                  <div class="trace-head">
-                    <span class="trace-node">${escapeHtml(step.node || "node")}</span>
-                    ${step.model ? `<span class="badge badge-sky mono">${escapeHtml(step.model)}</span>` : `<span class="badge badge-muted">deterministic</span>`}
-                    <span class="trace-time">${escapeHtml(fmtTime(step.timestamp))}</span>
-                  </div>
-                  <div class="trace-summary">${escapeHtml(step.summary || "")}</div>
-                </div>`)
-              .join("")
-          : `<div class="empty">No trace entries recorded for this run.</div>`;
-
-        box.innerHTML = `
-          <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px;">
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <strong style="font-size:13px;">Trace</strong>
-              <span class="mono muted" style="font-size:11px;">${escapeHtml(run.thread_id)}</span>
-            </div>
-            ${statusBadge(run.status)}
-          </div>
-          ${run.assistant_message ? `<div class="msg" style="margin-bottom:10px;font-size:12.5px;">${escapeHtml(run.assistant_message)}</div>` : ""}
-          ${traceHtml}
-          ${run.pending_interrupt ? `<div class="section-label">Pending Interrupt Payload</div><pre class="json-view">${escapeHtml(JSON.stringify(run.pending_interrupt, null, 2))}</pre>` : ""}
-        `;
-      }
-
-      async function loadRuns(preserveSelection = true) {
-        try {
-          const runs = await apiFetch("/api/runs");
-          state.runs = Array.isArray(runs) ? runs : [];
-          renderRunsList();
-          renderApprovalInbox();
-          if (preserveSelection && state.selectedRunId) {
-            await selectRun(state.selectedRunId, false);
-          } else if (!state.selectedRunId && state.runs.length > 0) {
-            await selectRun(state.runs[0].thread_id, false);
-          }
-        } catch (err) {
-          toast(`Failed to load runs: ${err.message}`, "error");
-        }
-      }
-
-      async function selectRun(threadId, switchTab = false) {
-        state.selectedRunId = threadId;
-        renderRunsList();
-        if (switchTab) activateTab("runs");
-        try {
-          state.selectedRunDetail = await apiFetch(`/api/runs/${encodeURIComponent(threadId)}`);
-          renderTraceInspector();
-        } catch (err) {
-          el("traceInspector").innerHTML = `<div class="empty">Failed to load trace: ${escapeHtml(err.message)}</div>`;
-        }
-      }
-
-      async function loadModelsAndScheduler() {
-        try {
-          const data = await apiFetch("/api/models");
-          const sched = data.scheduler || {};
-          const badge = el("schedulerBadge");
-          if (sched.enabled && sched.running) {
-            badge.className = "badge badge-emerald";
-            badge.innerHTML = `<span class="badge-dot"></span>Scheduler: active (${escapeHtml(sched.timezone || "")})`;
-          } else if (sched.enabled) {
-            badge.className = "badge badge-amber";
-            badge.innerHTML = `<span class="badge-dot"></span>Scheduler: enabled (stopped)`;
-          } else {
-            badge.className = "badge badge-muted";
-            badge.innerHTML = `<span class="badge-dot"></span>Scheduler: disabled (${escapeHtml(sched.timezone || "")})`;
-          }
-
-          // API key pills
-          const keys = data.api_keys_configured || {};
-          el("apiKeysPanel").innerHTML = Object.entries(keys)
-            .map(([name, configured]) =>
-              configured
-                ? `<span class="badge badge-emerald">${escapeHtml(name)}: set</span>`
-                : `<span class="badge badge-muted">${escapeHtml(name)}: unset</span>`
-            )
-            .join("");
-
-          // Models table
-          const models = data.models || {};
-          const roles = Object.entries(models);
-          el("modelsTableWrap").innerHTML = roles.length
-            ? `<table>
-                <thead><tr><th>Role</th><th>Provider</th><th>Model</th><th>Temp</th><th>Max Tokens</th></tr></thead>
-                <tbody>
-                  ${roles.map(([role, cfg]) => `
-                    <tr>
-                      <td class="mono"><strong>${escapeHtml(role)}</strong></td>
-                      <td><span class="badge badge-sky">${escapeHtml(cfg.provider)}</span></td>
-                      <td class="mono">${escapeHtml(cfg.model)}</td>
-                      <td class="mono">${escapeHtml(cfg.temperature ?? 0)}</td>
-                      <td class="mono muted">${escapeHtml(cfg.max_tokens ?? "default")}</td>
-                    </tr>`).join("")}
-                </tbody>
-              </table>`
-            : `<div class="empty">No model roles configured.</div>`;
-
-          // Scheduler jobs table
-          const jobs = Array.isArray(sched.jobs) ? sched.jobs : [];
-          el("schedulerTableWrap").innerHTML = jobs.length
-            ? `<table>
-                <thead><tr><th>Job ID</th><th>Task</th><th>Schedule</th><th>Next Run</th></tr></thead>
-                <tbody>
-                  ${jobs.map((j) => `
-                    <tr>
-                      <td class="mono">${escapeHtml(j.id)}</td>
-                      <td>${intentBadge(j.task)}</td>
-                      <td>${escapeHtml(j.schedule || "")}</td>
-                      <td class="mono muted">${escapeHtml(j.next_run_time ? fmtTime(j.next_run_time) : "—")}</td>
-                    </tr>`).join("")}
-                </tbody>
-              </table>`
-            : `<div class="empty">No scheduled jobs.</div>`;
-        } catch (err) {
-          toast(`Failed to load models: ${err.message}`, "error");
-        }
-      }
-
-      async function loadMockState() {
-        try {
-          const data = await apiFetch("/api/mock-state");
-          const unread = Array.isArray(data.emails)
-            ? data.emails.filter((e) => !e.is_read).length
-            : 0;
-          const stats = [
-            ["Unread Emails", unread],
-            ["Total Emails", (data.emails || []).length],
-            ["Jobs", (data.jobs || []).length],
-            ["Jira Issues", (data.jira_issues || []).length],
-            ["Worklogs", (data.worklogs || []).length],
-            ["Sent Emails", (data.sent_emails || []).length],
-            ["Drafts", (data.drafts || []).length],
-            ["Applications", (data.applications || []).length],
-          ];
-          el("mockStats").innerHTML = stats
-            .map(([lbl, val]) => `<div class="stat"><div class="stat-val">${val}</div><div class="stat-lbl">${escapeHtml(lbl)}</div></div>`)
-            .join("");
-
-          const log = Array.isArray(data.action_log) ? [...data.action_log].reverse() : [];
-          el("actionLogList").innerHTML = log.length
-            ? log.map((entry) => `
-                <div class="log-item">
-                  <div class="log-head">
-                    <span class="badge badge-sky mono">${escapeHtml(entry.kind || "action")}</span>
-                    <span class="mono muted" style="font-size:11px;">${escapeHtml(fmtTime(entry.timestamp || entry.at))}</span>
-                  </div>
-                  <div class="mono" style="font-size:11.5px;color:#cbd5e1;white-space:pre-wrap;word-break:break-word;">${escapeHtml(typeof entry.detail === "string" ? entry.detail : JSON.stringify(entry.detail))}</div>
-                </div>`).join("")
-            : `<div class="empty">No actions logged yet.</div>`;
-
-          const sections = [
-            ["Emails", data.emails],
-            ["Job Listings", data.jobs],
-            ["Jira Issues", data.jira_issues],
-            ["Worklogs", data.worklogs],
-            ["Sent Emails", data.sent_emails],
-            ["Drafts", data.drafts],
-            ["Applications", data.applications],
-          ];
-          el("mockDetails").innerHTML = sections
-            .map(([label, items]) => {
-              const count = Array.isArray(items) ? items.length : 0;
-              return `
-                <details>
-                  <summary>${escapeHtml(label)} <span class="muted">(${count})</span></summary>
-                  <div class="details-body">
-                    <pre class="json-view">${escapeHtml(JSON.stringify(items ?? [], null, 2))}</pre>
-                  </div>
-                </details>`;
-            })
-            .join("");
-        } catch (err) {
-          toast(`Failed to load mock state: ${err.message}`, "error");
-        }
-      }
-
-      async function handleSendChat(text) {
-        const msg = text.trim();
-        if (!msg) return;
-        const btn = el("btnSendChat");
-        btn.disabled = true;
-        btn.textContent = "Running…";
-
-        state.chatMessages.push({ role: "user", text: msg, time: new Date().toISOString() });
-        renderChat();
-
-        try {
-          const result = await apiFetch("/api/chat", {
-            method: "POST",
-            body: JSON.stringify({ message: msg, thread_id: state.activeThreadId }),
-          });
-          setActiveThread(result.thread_id);
-          state.chatMessages.push({
-            role: "assistant",
-            text: result.assistant_message,
-            status: result.status,
-            intent: result.intent,
-            thread_id: result.thread_id,
-          });
-          renderChat();
-          if (result.status === "waiting_approval") {
-            toast("Run paused for approval — check Approval Inbox.", "info");
-          }
-          await Promise.all([loadRuns(false), selectRun(result.thread_id, false), loadMockState()]);
-        } catch (err) {
-          toast(`Chat failed: ${err.message}`, "error");
-        } finally {
-          btn.disabled = false;
-          btn.textContent = "Send";
-        }
-      }
-
-      async function triggerTask(task, btn, label) {
-        btn.disabled = true;
-        btn.textContent = "Running…";
-        try {
-          const result = await apiFetch(`/api/trigger/${encodeURIComponent(task)}`, {
-            method: "POST",
-          });
-          toast(
-            result.status === "waiting_approval"
-              ? `Triggered ${task} — waiting for your approval.`
-              : `Triggered ${task} (${result.status}).`,
-            "success"
-          );
-          await Promise.all([loadRuns(false), selectRun(result.thread_id, true), loadMockState()]);
-        } catch (err) {
-          toast(`Trigger ${task} failed: ${err.message}`, "error");
-        } finally {
-          btn.disabled = false;
-          btn.textContent = label;
-        }
-      }
-
-      async function resumeRun(threadId, decision, btn) {
-        if (btn) btn.disabled = true;
-        try {
-          const result = await apiFetch(`/api/runs/${encodeURIComponent(threadId)}/resume`, {
-            method: "POST",
-            body: JSON.stringify({ decision }),
-          });
-          toast(`Run ${shortId(threadId)} → ${result.status}`, "success");
-          if (state.activeThreadId === threadId) {
-            state.chatMessages.push({
-              role: "assistant",
-              text: result.assistant_message,
-              status: result.status,
-              intent: result.intent,
-              thread_id: result.thread_id,
-            });
-            renderChat();
-          }
-          await Promise.all([loadRuns(false), selectRun(result.thread_id, false), loadMockState()]);
-        } catch (err) {
-          toast(`Resume failed: ${err.message}`, "error");
-          if (btn) btn.disabled = false;
-        }
-      }
-
-      function activateTab(name) {
-        document.querySelectorAll(".tab-btn").forEach((b) => {
-          b.classList.toggle("active", b.dataset.tab === name);
-        });
-        document.querySelectorAll(".tab-panel").forEach((p) => {
-          p.classList.toggle("active", p.id === `tab-${name}`);
-        });
-      }
-
-      // Wire events
-      document.querySelectorAll(".tab-btn").forEach((btn) => {
-        btn.addEventListener("click", () => activateTab(btn.dataset.tab));
-      });
-
-      document.querySelectorAll("[data-prompt]").forEach((chip) => {
-        chip.addEventListener("click", () => {
-          el("chatInput").value = chip.dataset.prompt;
-          el("chatInput").focus();
-        });
-      });
-
-      el("chatForm").addEventListener("submit", (e) => {
-        e.preventDefault();
-        const input = el("chatInput");
-        const val = input.value;
-        input.value = "";
-        handleSendChat(val);
-      });
-
-      el("chatInput").addEventListener("keydown", (e) => {
-        if (e.key === "Enter" && !e.shiftKey) {
-          e.preventDefault();
-          const val = el("chatInput").value;
-          if (val.trim()) {
-            el("chatInput").value = "";
-            handleSendChat(val);
-          }
-        }
-      });
-
-      el("btnNewThread").addEventListener("click", () => {
-        setActiveThread(null);
-        state.chatMessages = [];
-        renderChat();
-        toast("Started a new chat thread.");
-      });
-
-      el("btnTriggerEmail").addEventListener("click", (e) =>
-        triggerTask("email_jobs", e.currentTarget, "Check Emails & Jobs")
-      );
-      el("btnTriggerJira").addEventListener("click", (e) =>
-        triggerTask("jira_hours", e.currentTarget, "Fill Jira Hours")
-      );
-
-      el("btnResetMock").addEventListener("click", async (e) => {
-        const btn = e.currentTarget;
-        btn.disabled = true;
-        try {
-          await apiFetch("/api/mock-state/reset", { method: "POST" });
-          toast("Mock data reset to initial seed state.", "success");
-          await loadMockState();
-        } catch (err) {
-          toast(`Reset failed: ${err.message}`, "error");
-        } finally {
-          btn.disabled = false;
-        }
-      });
-
-      el("btnRefreshApprovals").addEventListener("click", () => loadRuns(true));
-      el("btnRefreshRuns").addEventListener("click", () => loadRuns(true));
-      el("btnRefreshMock").addEventListener("click", loadMockState);
-
-      // Delegated clicks for dynamically rendered elements
-      document.body.addEventListener("click", (e) => {
-        const inspectBtn = e.target.closest("[data-inspect-run]");
-        if (inspectBtn) {
-          selectRun(inspectBtn.dataset.inspectRun, true);
-          return;
-        }
-
-        const runRow = e.target.closest("[data-select-run]");
-        if (runRow) {
-          selectRun(runRow.dataset.selectRun, false);
-          return;
-        }
-
-        const rejectBtn = e.target.closest("[data-reject-all]");
-        if (rejectBtn) {
-          resumeRun(rejectBtn.dataset.rejectAll, { approved: false }, rejectBtn);
-          return;
-        }
-
-        const ejBtn = e.target.closest("[data-submit-ej]");
-        if (ejBtn) {
-          const card = ejBtn.closest("[data-ej-card]");
-          const items = Array.from(card.querySelectorAll("[data-ej-item]")).map((node) => {
-            const approved = node.querySelector(".ej-approved").checked;
-            const text = node.querySelector(".ej-text").value;
-            const kind = node.dataset.itemKind;
-            const item = { id: node.dataset.itemId, approved };
-            if (kind === "email_reply") {
-              item.body = text;
-            } else {
-              item.cover_note = text;
-            }
-            return item;
-          });
-          const anyApproved = items.some((i) => i.approved);
-          resumeRun(ejBtn.dataset.submitEj, { approved: anyApproved, items }, ejBtn);
-          return;
-        }
-
-        const jiraBtn = e.target.closest("[data-submit-jira]");
-        if (jiraBtn) {
-          const card = jiraBtn.closest("[data-jira-card]");
-          const defaultDate = card.dataset.jiraDate || "";
-          const entries = Array.from(card.querySelectorAll("tr[data-jira-row]"))
-            .filter((tr) => tr.querySelector(".jira-include").checked)
-            .map((tr) => ({
-              id: tr.dataset.entryId || undefined,
-              issue_key: tr.querySelector(".jira-key").value.trim(),
-              hours: parseFloat(tr.querySelector(".jira-hours").value) || 0,
-              comment: tr.querySelector(".jira-comment").value.trim(),
-              date: tr.dataset.entryDate || defaultDate,
-            }));
-          if (entries.length === 0) {
-            resumeRun(jiraBtn.dataset.submitJira, { approved: false }, jiraBtn);
-            return;
-          }
-          resumeRun(jiraBtn.dataset.submitJira, { approved: true, entries }, jiraBtn);
-          return;
-        }
-
-        const genBtn = e.target.closest("[data-submit-generic]");
-        if (genBtn) {
-          const card = genBtn.closest("[data-generic-card]");
-          const raw = card.querySelector(".generic-decision").value;
-          try {
-            const parsed = JSON.parse(raw);
-            resumeRun(genBtn.dataset.submitGeneric, parsed, genBtn);
-          } catch (err) {
-            toast(`Invalid JSON decision: ${err.message}`, "error");
-          }
-        }
-      });
-
-      async function loadSettings() {
-        try {
-          const data = await apiFetch("/api/settings");
-          const tg = data.telegram_status || {};
-          const badge = el("tgStatusBadge");
-          if (tg.enabled && tg.running) {
-            badge.className = "badge badge-emerald";
-            badge.innerHTML = `<span class="badge-dot"></span>Telegram: running (${tg.allowed_user_count || 0} allowed)`;
-          } else if (tg.enabled && !tg.configured) {
-            badge.className = "badge badge-amber";
-            badge.innerHTML = `<span class="badge-dot"></span>Telegram: missing token/IDs`;
-          } else if (tg.enabled) {
-            badge.className = "badge badge-amber";
-            badge.innerHTML = `<span class="badge-dot"></span>Telegram: stopped`;
-          } else {
-            badge.className = "badge badge-muted";
-            badge.innerHTML = `<span class="badge-dot"></span>Telegram: disabled`;
-          }
-
-          const errBanner = el("tgErrorBanner");
-          if (tg.last_error) {
-            errBanner.style.display = "block";
-            errBanner.textContent = `Telegram error: ${tg.last_error}`;
-          } else {
-            errBanner.style.display = "none";
-          }
-
-          el("setTgEnabled").checked = Boolean(data.telegram_enabled);
-          el("setTgToken").value = "";
-          el("setTgToken").placeholder = data.telegram_bot_token_configured
-            ? "Saved — leave blank to keep existing token"
-            : "Paste token from @BotFather";
-          el("tgTokenHint").textContent = data.telegram_bot_token_configured
-            ? "Status: token is configured (hidden for security)."
-            : "Status: no token configured yet.";
-          el("setTgAllowed").value = data.telegram_allowed_user_ids || "";
-          el("setSchedEnabled").checked = Boolean(data.scheduler_enabled);
-          el("setTimezone").value = data.timezone || "America/Sao_Paulo";
-        } catch (err) {
-          toast(`Failed to load settings: ${err.message}`, "error");
-        }
-      }
-
-      el("settingsForm").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const btn = el("btnSaveSettings");
-        btn.disabled = true;
-        try {
-          const payload = {
-            telegram_enabled: el("setTgEnabled").checked,
-            telegram_allowed_user_ids: el("setTgAllowed").value.trim(),
-            scheduler_enabled: el("setSchedEnabled").checked,
-            timezone: el("setTimezone").value.trim() || "America/Sao_Paulo",
-          };
-          const newToken = el("setTgToken").value.trim();
-          if (newToken) {
-            payload.telegram_bot_token = newToken;
-          }
-          await apiFetch("/api/settings", {
-            method: "PUT",
-            body: JSON.stringify(payload),
-          });
-          toast("Settings saved & applied.", "success");
-          await Promise.all([loadSettings(), loadModelsAndScheduler()]);
-        } catch (err) {
-          toast(`Failed to save settings: ${err.message}`, "error");
-        } finally {
-          btn.disabled = false;
-        }
-      });
-
-      el("btnClearTgToken").addEventListener("click", async () => {
-        try {
-          await apiFetch("/api/settings", {
-            method: "PUT",
-            body: JSON.stringify({ clear_telegram_bot_token: true }),
-          });
-          toast("Telegram bot token cleared.", "success");
-          await loadSettings();
-        } catch (err) {
-          toast(`Failed to clear token: ${err.message}`, "error");
-        }
-      });
-
-      el("btnReloadSettings").addEventListener("click", loadSettings);
-
-      // Initial load
-      Promise.all([loadModelsAndScheduler(), loadRuns(false), loadMockState(), loadSettings()]);
-    })();
-  </script>
+  <div id="toastWrap" class="toast-wrap" role="status" aria-live="polite" aria-atomic="false"></div>
 </body>
 </html>
