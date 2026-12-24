@@ -63,9 +63,11 @@ an existing project follows the evolving standard.
 │   ├── state.py                      # Pure TypedDict states + Annotated reducers + helpers
 │   ├── runner.py                     # Async SQLite checkpointer + execution wrapper
 │   ├── scheduler.py                  # APScheduler cron triggers (1 file)
+│   ├── telegram_bot.py               # Optional Telegram polling entry point (1 file)
 │   ├── config/
 │   │   ├── __init__.py
 │   │   ├── settings.py               # BaseSettings (.env) + YAML profile loader
+│   │   ├── runtime.py                # Write-only data/runtime_config.json overrides
 │   │   └── models.py                 # Role-based get_llm(role) + invoke_structured()
 │   ├── integrations/
 │   │   ├── __init__.py
@@ -154,7 +156,8 @@ docker compose run --rm app pytest -v
 - **Mock-First Protocols:** place external clients behind `@runtime_checkable` `Protocol` interfaces in `integrations/base.py` with JSON-backed mock adapters in `integrations/mock.py`.
 - **HITL by Default:** every external write action must pause at LangGraph `interrupt(payload)` with a deterministic validation guardrail before review and execute only approved items after `Command(resume=decision)`.
 - **Deterministic Tests:** inject stub LLMs and `tmp_path` SQLite/MockStore so `pytest` never makes network calls or requires API keys.
-- **Secrets:** never commit `.env` or return API keys in API responses/UI/logs (only booleans like `api_keys_configured`).
+- **Secrets:** never commit `.env` or return API keys/tokens in API responses, UI fields, or logs (only booleans like `api_keys_configured` / `telegram_bot_token_configured`). UI-managed runtime overrides belong in gitignored `data/runtime_config.json` inside the persistent Docker volume (`write-only` secrets: blank input preserves existing, explicit `clear_<secret>` clears).
+- **Channel Allowlists:** messaging entry points (e.g., Telegram) must fail closed — an empty or unlisted user-ID allowlist denies all commands and approval callbacks.
 
 ---
 
@@ -169,6 +172,7 @@ docker compose run --rm app pytest -v
 ---
 
 ## 7. Changelog / Evolution
+- **v1.4.0 (2026-12-24) — Spec 003:** Added single-file Telegram long-polling entry point (`telegram_bot.py` sharing `AgentRunner`, fail-closed allowlist, HITL inline buttons), persistent write-only `data/runtime_config.json` (`config/runtime.py`), and `GET`/`PUT /api/settings` with dashboard Settings tab.
 - **v1.3.0 (2026-12-23) — Spec 002:** Added reusable `tools/` layer (`build_<domain>_tools(client)` factory pattern, one file per domain), documented the `integrations/` vs `tools/` boundary, added agent-loop vs deterministic-node guidance, and wired read-only tools into `direct_chat` via LangGraph `ToolNode` + `tools_condition`.
 - **v1.2.0 (2026-12-23):** Added Docker Compose Watch (`develop.watch`) pattern: auto-rebuild on `pyproject.toml`/`uv.lock`/`Dockerfile`, `sync+restart` on `config/`, and `sync` on code/tests (`docker compose up --build --watch`).
 - **v1.1.0 (2026-12-23):** Added top-down file readability rule: classes, Pydantic schemas, `Protocol`s, and `TypedDict` states go at the top of each module; helper functions and seed data go below (enabled by `from __future__ import annotations`).

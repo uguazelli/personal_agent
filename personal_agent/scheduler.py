@@ -8,6 +8,7 @@ Schedules weekday runs against :meth:`AgentRunner.trigger_scheduled`:
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -45,17 +46,34 @@ JOB_SPECS: tuple[dict[str, Any], ...] = (
 class AgentScheduler:
     """Manages weekday cron jobs for the Personal Agent runner."""
 
-    def __init__(self, runner: Any, settings: Settings | None = None) -> None:
+    def __init__(
+        self,
+        runner: Any,
+        settings: Settings | None = None,
+        on_run_complete: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+    ) -> None:
         self.runner = runner
         self.settings = settings or get_settings()
         self._tz = _resolve_timezone(self.settings.timezone)
         self._scheduler: AsyncIOScheduler | None = None
+        self._on_run_complete = on_run_complete
+
+    def reconfigure(self, *, enabled: bool, timezone: str) -> None:
+        """Apply updated scheduler settings and restart cleanly in place."""
+        self.stop()
+        self.settings = self.settings.model_copy(
+            update={"scheduler_enabled": enabled, "timezone": timezone}
+        )
+        self._tz = _resolve_timezone(self.settings.timezone)
+        self.start()
 
     async def _run_job(self, job_id: str, task: ScheduledTask) -> None:
         """Execute a scheduled task while isolating failures from the scheduler loop."""
         logger.info("Running scheduled job %s (task=%s)", job_id, task)
         try:
-            await self.runner.trigger_scheduled(task)
+            run = await self.runner.trigger_scheduled(task)
+            if self._on_run_complete is not None and isinstance(run, dict):
+                await self._on_run_complete(run)
         except Exception:
             logger.exception("Scheduled job %s (task=%s) failed", job_id, task)
 
