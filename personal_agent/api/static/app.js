@@ -773,19 +773,42 @@
         )
         .join("");
 
+      const providers = Array.isArray(data.supported_providers)
+        ? data.supported_providers
+        : ["openrouter", "gemini", "anthropic", "openai", "ollama"];
+      const overridden = new Set(Array.isArray(data.overridden_roles) ? data.overridden_roles : []);
       const roles = Object.entries(data.models || {});
       el("modelsTableWrap").innerHTML = roles.length
         ? `<table>
             <thead><tr><th>Role</th><th>Provider</th><th>Model</th><th>Temp</th><th>Max Tokens</th></tr></thead>
             <tbody>
-              ${roles.map(([role, cfg]) => `
-                <tr>
-                  <td class="mono"><strong>${escapeHtml(role)}</strong></td>
-                  <td><span class="badge badge-sky">${escapeHtml(cfg.provider)}</span></td>
-                  <td class="mono">${escapeHtml(cfg.model)}</td>
-                  <td class="mono">${escapeHtml(cfg.temperature ?? 0)}</td>
-                  <td class="mono muted">${escapeHtml(cfg.max_tokens ?? "default")}</td>
-                </tr>`).join("")}
+              ${roles.map(([role, cfg]) => {
+                const isOverridden = overridden.has(role);
+                const opts = providers
+                  .map((p) => `<option value="${escapeHtml(p)}"${p === cfg.provider ? " selected" : ""}>${escapeHtml(p)}</option>`)
+                  .join("");
+                return `
+                  <tr data-model-row data-role="${escapeHtml(role)}">
+                    <td class="mono">
+                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <strong>${escapeHtml(role)}</strong>
+                        ${isOverridden ? `<span class="badge badge-amber">overridden</span>` : ""}
+                      </div>
+                    </td>
+                    <td style="width:135px;">
+                      <select class="model-provider">${opts}</select>
+                    </td>
+                    <td style="min-width:210px;">
+                      <input type="text" class="model-name mono" value="${escapeHtml(cfg.model)}" />
+                    </td>
+                    <td style="width:86px;">
+                      <input type="number" class="model-temp mono" step="0.05" min="0" max="2" value="${escapeHtml(cfg.temperature ?? 0)}" />
+                    </td>
+                    <td style="width:104px;">
+                      <input type="number" class="model-max-tokens mono" step="1" min="1" placeholder="default" value="${escapeHtml(cfg.max_tokens ?? "")}" />
+                    </td>
+                  </tr>`;
+              }).join("")}
             </tbody>
           </table>`
         : `<div class="empty-inline">No model roles configured.</div>`;
@@ -917,6 +940,23 @@
       el("setTgAllowed").value = data.telegram_allowed_user_ids || "";
       el("setSchedEnabled").checked = Boolean(data.scheduler_enabled);
       el("setTimezone").value = data.timezone || "America/Sao_Paulo";
+
+      const providerFields = [
+        ["setOpenrouterKey", "hintOpenrouterKey", data.openrouter_api_key_configured, "sk-or-..."],
+        ["setOpenaiKey", "hintOpenaiKey", data.openai_api_key_configured, "sk-..."],
+        ["setGoogleKey", "hintGoogleKey", data.google_api_key_configured, "AIza..."],
+        ["setAnthropicKey", "hintAnthropicKey", data.anthropic_api_key_configured, "sk-ant-..."],
+      ];
+      providerFields.forEach(([inputId, hintId, isSet, defaultPlaceholder]) => {
+        el(inputId).value = "";
+        el(inputId).placeholder = isSet
+          ? "Saved — leave blank to keep existing key"
+          : defaultPlaceholder;
+        el(hintId).textContent = isSet
+          ? "Status: configured (hidden for security)."
+          : "Status: not configured.";
+      });
+      el("setOllamaUrl").value = data.ollama_base_url || "http://localhost:11434";
     } catch (err) {
       toast(`Failed to load settings: ${err.message}`, "error");
     }
@@ -1056,7 +1096,7 @@
       }
     });
 
-    // Settings form (write-only Telegram secret handling)
+    // Settings form (write-only Telegram & LLM provider secret handling)
     el("settingsForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const btn = el("btnSaveSettings");
@@ -1067,11 +1107,20 @@
           telegram_allowed_user_ids: el("setTgAllowed").value.trim(),
           scheduler_enabled: el("setSchedEnabled").checked,
           timezone: el("setTimezone").value.trim() || "America/Sao_Paulo",
+          ollama_base_url: el("setOllamaUrl").value.trim() || "http://localhost:11434",
         };
-        const newToken = el("setTgToken").value.trim();
-        if (newToken) {
-          payload.telegram_bot_token = newToken;
-        }
+        const secretInputs = [
+          ["setTgToken", "telegram_bot_token"],
+          ["setOpenrouterKey", "openrouter_api_key"],
+          ["setOpenaiKey", "openai_api_key"],
+          ["setGoogleKey", "google_api_key"],
+          ["setAnthropicKey", "anthropic_api_key"],
+        ];
+        secretInputs.forEach(([inputId, key]) => {
+          const val = el(inputId).value.trim();
+          if (val) payload[key] = val;
+        });
+
         await apiFetch("/api/settings", {
           method: "PUT",
           body: JSON.stringify(payload),
@@ -1080,6 +1129,51 @@
         await Promise.all([loadSettings(), loadModelsAndScheduler()]);
       } catch (err) {
         toast(`Failed to save settings: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    el("btnSaveModels").addEventListener("click", async () => {
+      const btn = el("btnSaveModels");
+      btn.disabled = true;
+      try {
+        const models = {};
+        document.querySelectorAll("tr[data-model-row]").forEach((tr) => {
+          const role = tr.dataset.role;
+          const maxRaw = tr.querySelector(".model-max-tokens").value.trim();
+          models[role] = {
+            provider: tr.querySelector(".model-provider").value.trim(),
+            model: tr.querySelector(".model-name").value.trim(),
+            temperature: parseFloat(tr.querySelector(".model-temp").value) || 0,
+            max_tokens: maxRaw ? parseInt(maxRaw, 10) : null,
+          };
+        });
+        await apiFetch("/api/models", {
+          method: "PUT",
+          body: JSON.stringify({ models }),
+        });
+        toast("Model routing saved.", "success");
+        await loadModelsAndScheduler();
+      } catch (err) {
+        toast(`Failed to save model routing: ${err.message}`, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    el("btnResetModels").addEventListener("click", async () => {
+      if (!window.confirm("Reset all role model overrides back to config/models.yaml?")) {
+        return;
+      }
+      const btn = el("btnResetModels");
+      btn.disabled = true;
+      try {
+        await apiFetch("/api/models/reset", { method: "POST" });
+        toast("Model routing reset to config/models.yaml.", "success");
+        await loadModelsAndScheduler();
+      } catch (err) {
+        toast(`Failed to reset model routing: ${err.message}`, "error");
       } finally {
         btn.disabled = false;
       }
@@ -1095,6 +1189,22 @@
         await loadSettings();
       } catch (err) {
         toast(`Failed to clear token: ${err.message}`, "error");
+      }
+    });
+
+    document.body.addEventListener("click", async (e) => {
+      const clearBtn = e.target.closest("[data-clear-secret]");
+      if (!clearBtn) return;
+      const secretKey = clearBtn.dataset.clearSecret;
+      try {
+        await apiFetch("/api/settings", {
+          method: "PUT",
+          body: JSON.stringify({ [`clear_${secretKey}`]: true }),
+        });
+        toast(`${secretKey} cleared.`, "success");
+        await Promise.all([loadSettings(), loadModelsAndScheduler()]);
+      } catch (err) {
+        toast(`Failed to clear ${secretKey}: ${err.message}`, "error");
       }
     });
 

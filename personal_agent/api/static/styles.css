@@ -808,6 +808,7 @@ svg {
 input[type="text"],
 input[type="password"],
 input[type="number"],
+select,
 textarea {
   font-family: inherit;
   font-size: 13px;
@@ -823,6 +824,7 @@ textarea {
 input[type="text"]:focus,
 input[type="password"]:focus,
 input[type="number"]:focus,
+select:focus,
 textarea:focus {
   border-color: var(--accent);
 }

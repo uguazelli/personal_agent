@@ -12,6 +12,7 @@
     } catch {}
   </script>
   <title>Personal Agent</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
   <link rel="stylesheet" href="/static/styles.css" />
   <script src="/static/app.js" defer></script>
 </head>
@@ -303,7 +304,11 @@
             <div class="panel-header">
               <div>
                 <h2 class="panel-title">Active Role Routing</h2>
-                <p class="panel-desc">Loaded from <code class="mono">config/models.yaml</code>.</p>
+                <p class="panel-desc">Defaults from <code class="mono">config/models.yaml</code>; UI edits save to <code class="mono">data/runtime_config.json</code>.</p>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button id="btnResetModels" class="btn btn-danger btn-sm" type="button">Reset to models.yaml</button>
+                <button id="btnSaveModels" class="btn btn-primary btn-sm" type="button">Save Routing</button>
               </div>
             </div>
             <div id="modelsTableWrap" class="table-wrap">
@@ -467,6 +472,59 @@
                     class="mono"
                     placeholder="e.g. 123456789,987654321"
                   />
+                </div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">LLM Providers</h2>
+                  <p class="panel-desc">Write-only API keys stored in <code class="mono">data/runtime_config.json</code> (never returned).</p>
+                </div>
+              </div>
+              <div class="panel-body form-stack">
+                <div class="field">
+                  <label class="field-label" for="setOpenrouterKey">
+                    OpenRouter API Key <span class="muted">(default router)</span>
+                  </label>
+                  <div class="input-row">
+                    <input type="password" id="setOpenrouterKey" autocomplete="off" placeholder="sk-or-..." />
+                    <button type="button" class="btn btn-danger btn-sm" data-clear-secret="openrouter_api_key">Clear</button>
+                  </div>
+                  <div id="hintOpenrouterKey" class="field-hint"></div>
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="setOpenaiKey">OpenAI API Key</label>
+                  <div class="input-row">
+                    <input type="password" id="setOpenaiKey" autocomplete="off" placeholder="sk-..." />
+                    <button type="button" class="btn btn-danger btn-sm" data-clear-secret="openai_api_key">Clear</button>
+                  </div>
+                  <div id="hintOpenaiKey" class="field-hint"></div>
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="setGoogleKey">Google Gemini API Key</label>
+                  <div class="input-row">
+                    <input type="password" id="setGoogleKey" autocomplete="off" placeholder="AIza..." />
+                    <button type="button" class="btn btn-danger btn-sm" data-clear-secret="google_api_key">Clear</button>
+                  </div>
+                  <div id="hintGoogleKey" class="field-hint"></div>
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="setAnthropicKey">Anthropic API Key</label>
+                  <div class="input-row">
+                    <input type="password" id="setAnthropicKey" autocomplete="off" placeholder="sk-ant-..." />
+                    <button type="button" class="btn btn-danger btn-sm" data-clear-secret="anthropic_api_key">Clear</button>
+                  </div>
+                  <div id="hintAnthropicKey" class="field-hint"></div>
+                </div>
+
+                <div class="field">
+                  <label class="field-label" for="setOllamaUrl">Ollama Base URL</label>
+                  <input type="text" id="setOllamaUrl" class="mono" placeholder="http://localhost:11434" />
                 </div>
               </div>
             </div>

@@ -12,7 +12,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from personal_agent.config.models import load_model_configs
+from personal_agent.config.models import (
+    SUPPORTED_PROVIDERS,
+    RoleModelConfig,
+    load_model_configs,
+)
 from personal_agent.config.runtime import RuntimeConfigStore
 from personal_agent.config.settings import Settings, get_settings
 from personal_agent.integrations.mock import MockStore
@@ -57,6 +61,24 @@ class SettingsUpdateRequest(BaseModel):
     telegram_allowed_user_ids: str | None = None
     scheduler_enabled: bool | None = None
     timezone: str | None = None
+    openrouter_api_key: str | None = None
+    clear_openrouter_api_key: bool = False
+    openai_api_key: str | None = None
+    clear_openai_api_key: bool = False
+    google_api_key: str | None = None
+    clear_google_api_key: bool = False
+    anthropic_api_key: str | None = None
+    clear_anthropic_api_key: bool = False
+    ollama_base_url: str | None = None
+
+
+class ModelsUpdateRequest(BaseModel):
+    """Payload for saving per-role model routing overrides."""
+
+    models: dict[str, dict[str, Any]] = Field(
+        ...,
+        description="Mapping of role name to {provider, model, temperature, max_tokens?}.",
+    )
 
 
 def _redact_secrets(text: str, settings: Settings, extra_secrets: tuple[str, ...] = ()) -> str:
@@ -235,8 +257,12 @@ def create_app(
 
     @api.get("/api/models")
     async def get_models() -> dict[str, Any]:
+        eff = resolved_runtime_store.resolve(resolved_settings)
         try:
-            configs = load_model_configs(resolved_settings.models_config_path)
+            configs = load_model_configs(
+                resolved_settings.models_config_path,
+                overrides=eff.model_overrides or None,
+            )
         except FileNotFoundError as exc:
             raise HTTPException(
                 status_code=404,
@@ -250,15 +276,66 @@ def create_app(
 
         return {
             "models": {role: cfg.model_dump() for role, cfg in configs.items()},
+            "overridden_roles": sorted(
+                role for role in eff.model_overrides if role in configs
+            ),
+            "supported_providers": list(SUPPORTED_PROVIDERS),
             "scheduler": scheduler.status(),
-            "timezone": resolved_settings.timezone,
+            "timezone": eff.timezone,
             "api_keys_configured": {
-                "openrouter": bool(resolved_settings.openrouter_api_key),
-                "google": bool(resolved_settings.google_api_key),
-                "anthropic": bool(resolved_settings.anthropic_api_key),
-                "openai": bool(resolved_settings.openai_api_key),
+                "openrouter": bool(eff.openrouter_api_key),
+                "google": bool(eff.google_api_key),
+                "anthropic": bool(eff.anthropic_api_key),
+                "openai": bool(eff.openai_api_key),
             },
+            "ollama_base_url": eff.ollama_base_url,
         }
+
+    @api.put("/api/models")
+    async def update_models(payload: ModelsUpdateRequest) -> dict[str, Any]:
+        try:
+            base_configs = load_model_configs(resolved_settings.models_config_path)
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        validated_overrides: dict[str, dict[str, Any]] = {}
+        for role, raw_cfg in payload.models.items():
+            if role not in base_configs:
+                available = ", ".join(sorted(base_configs.keys()))
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Unknown model role {role!r}. Available roles: {available}.",
+                )
+            try:
+                parsed = RoleModelConfig.model_validate(raw_cfg)
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Invalid config for role {role!r}: {exc}",
+                ) from exc
+            provider = parsed.provider.strip().lower()
+            if provider not in SUPPORTED_PROVIDERS:
+                supported = ", ".join(SUPPORTED_PROVIDERS)
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Unsupported provider {parsed.provider!r} for role {role!r}. "
+                        f"Supported: {supported}."
+                    ),
+                )
+            normalized = parsed.model_copy(
+                update={"provider": provider, "model": parsed.model.strip()}
+            )
+            if normalized != base_configs[role]:
+                validated_overrides[role] = normalized.model_dump()
+
+        resolved_runtime_store.update({"model_overrides": validated_overrides})
+        return await get_models()
+
+    @api.post("/api/models/reset")
+    async def reset_models() -> dict[str, Any]:
+        resolved_runtime_store.reset_model_overrides()
+        return await get_models()
 
     @api.get("/api/scheduler")
     async def get_scheduler_status() -> dict[str, Any]:

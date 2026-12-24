@@ -1,8 +1,9 @@
 """Persistent runtime configuration overrides saved from the Settings UI.
 
 Values saved to `data/runtime_config.json` (inside the persistent Docker volume
-`agent_data`) override `.env` defaults without modifying `.env` or committing
-secrets to git. Raw secret values are NEVER returned by `public_view()`.
+`agent_data`) override `.env` and `config/models.yaml` defaults without modifying
+git-tracked files or committing secrets. Raw secret values are NEVER returned by
+`public_view()`.
 """
 
 from __future__ import annotations
@@ -10,11 +11,19 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from personal_agent.config.settings import Settings
+
+SECRET_KEYS = (
+    "telegram_bot_token",
+    "openrouter_api_key",
+    "openai_api_key",
+    "google_api_key",
+    "anthropic_api_key",
+)
 
 
 @dataclass(frozen=True)
@@ -28,6 +37,11 @@ class EffectiveRuntimeConfig:
     scheduler_enabled: bool
     timezone: str
     openrouter_api_key: str
+    openai_api_key: str = ""
+    google_api_key: str = ""
+    anthropic_api_key: str = ""
+    ollama_base_url: str = "http://localhost:11434"
+    model_overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 class RuntimeConfigStore:
@@ -97,6 +111,39 @@ class RuntimeConfigStore:
             if "openrouter_api_key" in overrides
             else settings.openrouter_api_key
         ).strip()
+        openai_api_key = str(
+            overrides["openai_api_key"]
+            if "openai_api_key" in overrides
+            else settings.openai_api_key
+        ).strip()
+        google_api_key = str(
+            overrides["google_api_key"]
+            if "google_api_key" in overrides
+            else settings.google_api_key
+        ).strip()
+        anthropic_api_key = str(
+            overrides["anthropic_api_key"]
+            if "anthropic_api_key" in overrides
+            else settings.anthropic_api_key
+        ).strip()
+        ollama_base_url = (
+            str(
+                overrides["ollama_base_url"]
+                if "ollama_base_url" in overrides
+                else settings.ollama_base_url
+            ).strip()
+            or settings.ollama_base_url
+        )
+        raw_model_overrides = overrides.get("model_overrides")
+        model_overrides = (
+            {
+                str(role): dict(cfg)
+                for role, cfg in raw_model_overrides.items()
+                if isinstance(cfg, dict)
+            }
+            if isinstance(raw_model_overrides, dict)
+            else {}
+        )
 
         return EffectiveRuntimeConfig(
             telegram_enabled=telegram_enabled,
@@ -106,12 +153,35 @@ class RuntimeConfigStore:
             scheduler_enabled=scheduler_enabled,
             timezone=timezone,
             openrouter_api_key=openrouter_api_key,
+            openai_api_key=openai_api_key,
+            google_api_key=google_api_key,
+            anthropic_api_key=anthropic_api_key,
+            ollama_base_url=ollama_base_url,
+            model_overrides=model_overrides,
+        )
+
+    def effective_settings(self, settings: Settings) -> Settings:
+        """Return a `Settings` copy with UI provider/scheduler/telegram overrides applied."""
+        eff = self.resolve(settings)
+        return settings.model_copy(
+            update={
+                "openrouter_api_key": eff.openrouter_api_key,
+                "openai_api_key": eff.openai_api_key,
+                "google_api_key": eff.google_api_key,
+                "anthropic_api_key": eff.anthropic_api_key,
+                "ollama_base_url": eff.ollama_base_url,
+                "telegram_enabled": eff.telegram_enabled,
+                "telegram_bot_token": eff.telegram_bot_token,
+                "telegram_allowed_user_ids": eff.telegram_allowed_user_ids,
+                "scheduler_enabled": eff.scheduler_enabled,
+                "timezone": eff.timezone,
+            }
         )
 
     def update(self, patch: dict[str, Any]) -> dict[str, Any]:
         """Apply a validated partial update to persisted overrides.
 
-        Secret fields (`telegram_bot_token`, `openrouter_api_key`) are write-only:
+        Secret fields are write-only:
         - Omitted or blank string keeps the existing value.
         - Passing `clear_<secret>: True` explicitly removes the saved secret.
         """
@@ -123,7 +193,6 @@ class RuntimeConfigStore:
 
         if "telegram_allowed_user_ids" in patch and patch["telegram_allowed_user_ids"] is not None:
             raw_ids = str(patch["telegram_allowed_user_ids"]).strip()
-            # Validate early so invalid IDs fail with a clear ValueError (HTTP 400).
             parsed = parse_allowed_user_ids(raw_ids)
             data["telegram_allowed_user_ids"] = ",".join(str(uid) for uid in parsed)
 
@@ -132,7 +201,12 @@ class RuntimeConfigStore:
             if tz:
                 data["timezone"] = tz
 
-        for secret_key in ("telegram_bot_token", "openrouter_api_key"):
+        if "ollama_base_url" in patch and patch["ollama_base_url"] is not None:
+            url = str(patch["ollama_base_url"]).strip()
+            if url:
+                data["ollama_base_url"] = url
+
+        for secret_key in SECRET_KEYS:
             clear_key = f"clear_{secret_key}"
             if patch.get(clear_key):
                 data[secret_key] = ""
@@ -141,6 +215,16 @@ class RuntimeConfigStore:
             if isinstance(raw_secret, str) and raw_secret.strip():
                 data[secret_key] = raw_secret.strip()
 
+        if "model_overrides" in patch and isinstance(patch["model_overrides"], dict):
+            data["model_overrides"] = patch["model_overrides"]
+
+        self.save(data)
+        return data
+
+    def reset_model_overrides(self) -> dict[str, Any]:
+        """Remove all UI model routing overrides so defaults fall back to `models.yaml`."""
+        data = self.load()
+        data.pop("model_overrides", None)
         self.save(data)
         return data
 
@@ -155,6 +239,10 @@ class RuntimeConfigStore:
             "scheduler_enabled": effective.scheduler_enabled,
             "timezone": effective.timezone,
             "openrouter_api_key_configured": bool(effective.openrouter_api_key),
+            "openai_api_key_configured": bool(effective.openai_api_key),
+            "google_api_key_configured": bool(effective.google_api_key),
+            "anthropic_api_key_configured": bool(effective.anthropic_api_key),
+            "ollama_base_url": effective.ollama_base_url,
         }
 
 
