@@ -23,6 +23,7 @@ SECRET_KEYS = (
     "openai_api_key",
     "google_api_key",
     "anthropic_api_key",
+    "webhook_secret",
 )
 
 
@@ -41,7 +42,10 @@ class EffectiveRuntimeConfig:
     google_api_key: str = ""
     anthropic_api_key: str = ""
     ollama_base_url: str = "http://localhost:11434"
+    webhook_secret: str = ""
     model_overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
+    prompt_overrides: dict[str, str] = field(default_factory=dict)
+    trigger_overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 class RuntimeConfigStore:
@@ -134,6 +138,7 @@ class RuntimeConfigStore:
             ).strip()
             or settings.ollama_base_url
         )
+        webhook_secret = str(overrides.get("webhook_secret") or "").strip()
         raw_model_overrides = overrides.get("model_overrides")
         model_overrides = (
             {
@@ -142,6 +147,26 @@ class RuntimeConfigStore:
                 if isinstance(cfg, dict)
             }
             if isinstance(raw_model_overrides, dict)
+            else {}
+        )
+        raw_prompt_overrides = overrides.get("prompt_overrides")
+        prompt_overrides = (
+            {
+                str(key): str(val)
+                for key, val in raw_prompt_overrides.items()
+                if isinstance(val, str) and val.strip()
+            }
+            if isinstance(raw_prompt_overrides, dict)
+            else {}
+        )
+        raw_trigger_overrides = overrides.get("trigger_overrides")
+        trigger_overrides = (
+            {
+                str(tid): dict(cfg)
+                for tid, cfg in raw_trigger_overrides.items()
+                if isinstance(cfg, dict)
+            }
+            if isinstance(raw_trigger_overrides, dict)
             else {}
         )
 
@@ -157,7 +182,10 @@ class RuntimeConfigStore:
             google_api_key=google_api_key,
             anthropic_api_key=anthropic_api_key,
             ollama_base_url=ollama_base_url,
+            webhook_secret=webhook_secret,
             model_overrides=model_overrides,
+            prompt_overrides=prompt_overrides,
+            trigger_overrides=trigger_overrides,
         )
 
     def effective_settings(self, settings: Settings) -> Settings:
@@ -218,6 +246,12 @@ class RuntimeConfigStore:
         if "model_overrides" in patch and isinstance(patch["model_overrides"], dict):
             data["model_overrides"] = patch["model_overrides"]
 
+        if "prompt_overrides" in patch and isinstance(patch["prompt_overrides"], dict):
+            data["prompt_overrides"] = patch["prompt_overrides"]
+
+        if "trigger_overrides" in patch and isinstance(patch["trigger_overrides"], dict):
+            data["trigger_overrides"] = patch["trigger_overrides"]
+
         self.save(data)
         return data
 
@@ -243,6 +277,7 @@ class RuntimeConfigStore:
             "google_api_key_configured": bool(effective.google_api_key),
             "anthropic_api_key_configured": bool(effective.anthropic_api_key),
             "ollama_base_url": effective.ollama_base_url,
+            "webhook_secret_configured": bool(effective.webhook_secret),
         }
 
 

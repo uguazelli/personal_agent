@@ -22,6 +22,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
+from personal_agent.agents_registry import resolve_prompt
 from personal_agent.config.models import invoke_structured, safe_model_label
 from personal_agent.config.settings import Settings, load_profile
 from personal_agent.integrations.base import (
@@ -41,6 +42,8 @@ class EmailJobsDeps:
     jobs_client: JobsClient
     resolve_llm: Callable[[str], BaseChatModel]
     settings: Settings
+    model_overrides_provider: Callable[[], dict[str, Any]] | None = None
+    prompt_overrides_provider: Callable[[], dict[str, str]] | None = None
 
 
 class EmailTriageDecision(BaseModel):
@@ -116,7 +119,17 @@ async def triage_and_score(state: EmailJobsState, *, deps: EmailJobsDeps) -> dic
     """Classify unread emails and score jobs against config/profile.yaml."""
     emails = state.get("emails") or []
     jobs = state.get("jobs") or []
-    model_label = safe_model_label("triage", deps.settings.models_config_path)
+    model_overrides = (
+        deps.model_overrides_provider() if deps.model_overrides_provider else None
+    )
+    prompt_overrides = (
+        deps.prompt_overrides_provider() if deps.prompt_overrides_provider else None
+    )
+    model_label = safe_model_label(
+        "triage",
+        deps.settings.models_config_path,
+        overrides=model_overrides,
+    )
 
     if not emails and not jobs:
         msg = "No unread emails or open job listings to review right now."
@@ -131,15 +144,7 @@ async def triage_and_score(state: EmailJobsState, *, deps: EmailJobsDeps) -> dic
     profile = load_profile(deps.settings.profile_config_path)
     llm = deps.resolve_llm("triage")
     prompt_messages = [
-        SystemMessage(
-            content=(
-                "You are an executive assistant triaging emails and scoring job listings.\n"
-                "Classify each email as 'ignore', 'reply', or 'job_lead'.\n"
-                "Score each job listing from 0 to 100 against the user profile and mark "
-                "'recommended=true' when it is a strong match.\n"
-                "Return JSON matching EmailJobsTriageOutput."
-            )
-        ),
+        SystemMessage(content=resolve_prompt("triage", prompt_overrides)),
         HumanMessage(
             content=json.dumps(
                 {
@@ -217,18 +222,20 @@ async def draft_actions(state: EmailJobsState, *, deps: EmailJobsDeps) -> dict[s
         if jid in jobs_by_id and scores_by_id[jid].get("recommended")
     ]
 
-    model_label = safe_model_label("writer", deps.settings.models_config_path)
+    model_overrides = (
+        deps.model_overrides_provider() if deps.model_overrides_provider else None
+    )
+    prompt_overrides = (
+        deps.prompt_overrides_provider() if deps.prompt_overrides_provider else None
+    )
+    model_label = safe_model_label(
+        "writer",
+        deps.settings.models_config_path,
+        overrides=model_overrides,
+    )
     llm = deps.resolve_llm("writer")
     prompt_messages = [
-        SystemMessage(
-            content=(
-                "You are a concise, natural writing assistant drafting email replies "
-                "and tailored job application cover notes on the user's behalf.\n"
-                "Only draft items listed in actionable_emails and recommended_jobs.\n"
-                "Do not invent facts not grounded in the user profile.\n"
-                "Return JSON matching DraftActionsOutput."
-            )
-        ),
+        SystemMessage(content=resolve_prompt("writer", prompt_overrides)),
         HumanMessage(
             content=json.dumps(
                 {

@@ -27,6 +27,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 from pydantic import BaseModel
 
+from personal_agent.agents_registry import resolve_prompt
 from personal_agent.config.models import get_llm, invoke_structured, safe_model_label
 from personal_agent.config.settings import Settings, get_settings
 from personal_agent.graphs.email_jobs import build_email_jobs_graph
@@ -53,6 +54,8 @@ def build_supervisor_graph(
     checkpointer: Any | None = None,
     llm_factory: Callable[[str], BaseChatModel] | None = None,
     settings: Settings | None = None,
+    model_overrides_provider: Callable[[], dict[str, Any]] | None = None,
+    prompt_overrides_provider: Callable[[], dict[str, str]] | None = None,
 ):
     """Compile the top-level supervisor graph with embedded subgraphs and tools."""
     active_settings = settings or get_settings()
@@ -65,11 +68,15 @@ def build_supervisor_graph(
         jobs_client=jobs_client,
         llm_factory=resolve_llm,
         settings=active_settings,
+        model_overrides_provider=model_overrides_provider,
+        prompt_overrides_provider=prompt_overrides_provider,
     )
     jira_subgraph = build_jira_graph(
         jira_client=jira_client,
         llm_factory=resolve_llm,
         settings=active_settings,
+        model_overrides_provider=model_overrides_provider,
+        prompt_overrides_provider=prompt_overrides_provider,
     )
 
     # Read-only tools bound to direct_chat (all writes remain behind HITL interrupt).
@@ -93,21 +100,16 @@ def build_supervisor_graph(
                 ],
             }
 
-        model_label = safe_model_label("supervisor", active_settings.models_config_path)
+        model_overrides = model_overrides_provider() if model_overrides_provider else None
+        prompt_overrides = prompt_overrides_provider() if prompt_overrides_provider else None
+        model_label = safe_model_label(
+            "supervisor",
+            active_settings.models_config_path,
+            overrides=model_overrides,
+        )
         llm = resolve_llm("supervisor")
         prompt_messages = [
-            SystemMessage(
-                content=(
-                    "You are the routing supervisor for a personal productivity assistant.\n"
-                    "Choose exactly one intent for the user's latest message:\n"
-                    "- 'email_jobs': triaging emails to draft/send replies or reviewing "
-                    "and applying to job listings.\n"
-                    "- 'jira_hours': drafting, proposing, or logging daily Jira worklog hours.\n"
-                    "- 'direct_chat': general questions, greetings, or quick read-only lookups "
-                    "(e.g., listing assigned Jira tickets or summarizing unread emails).\n"
-                    "Return JSON matching SupervisorRoute."
-                )
-            ),
+            SystemMessage(content=resolve_prompt("supervisor", prompt_overrides)),
             *(state.get("messages") or []),
         ]
         route = await invoke_structured(llm, SupervisorRoute, prompt_messages)
@@ -130,7 +132,13 @@ def build_supervisor_graph(
 
     async def direct_chat(state: AgentState) -> dict[str, Any]:
         """Handle direct chat and read-only lookups using bound tools."""
-        model_label = safe_model_label("chat", active_settings.models_config_path)
+        model_overrides = model_overrides_provider() if model_overrides_provider else None
+        prompt_overrides = prompt_overrides_provider() if prompt_overrides_provider else None
+        model_label = safe_model_label(
+            "chat",
+            active_settings.models_config_path,
+            overrides=model_overrides,
+        )
         llm = resolve_llm("chat")
         try:
             chat_llm = llm.bind_tools(chat_tools)
@@ -138,13 +146,7 @@ def build_supervisor_graph(
             chat_llm = llm
 
         prompt_messages = [
-            SystemMessage(
-                content=(
-                    "You are a concise, helpful personal assistant. "
-                    "Use your read-only Jira and email tools whenever the user asks "
-                    "about their assigned tickets, logged worklogs, or unread emails."
-                )
-            ),
+            SystemMessage(content=resolve_prompt("direct_chat", prompt_overrides)),
             *(state.get("messages") or []),
         ]
         response = await chat_llm.ainvoke(prompt_messages)

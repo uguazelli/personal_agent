@@ -25,6 +25,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
+from personal_agent.agents_registry import resolve_prompt
 from personal_agent.config.models import invoke_structured, safe_model_label
 from personal_agent.config.settings import (
     Settings,
@@ -42,6 +43,8 @@ class JiraDeps:
     jira_client: JiraClient
     resolve_llm: Callable[[str], BaseChatModel]
     settings: Settings
+    model_overrides_provider: Callable[[], dict[str, Any]] | None = None
+    prompt_overrides_provider: Callable[[], dict[str, str]] | None = None
 
 
 class ProposedWorklogItem(BaseModel):
@@ -139,18 +142,20 @@ async def propose_worklogs(state: JiraState, *, deps: JiraDeps) -> dict[str, Any
     existing_hours = float(state.get("existing_hours", 0.0))
     remaining_hours = float(state.get("remaining_hours", daily_target))
 
-    model_label = safe_model_label("jira_planner", deps.settings.models_config_path)
+    model_overrides = (
+        deps.model_overrides_provider() if deps.model_overrides_provider else None
+    )
+    prompt_overrides = (
+        deps.prompt_overrides_provider() if deps.prompt_overrides_provider else None
+    )
+    model_label = safe_model_label(
+        "jira_planner",
+        deps.settings.models_config_path,
+        overrides=model_overrides,
+    )
     llm = deps.resolve_llm("jira_planner")
     prompt_messages = [
-        SystemMessage(
-            content=(
-                "You are a Jira time-logging assistant proposing daily worklog entries.\n"
-                "Only use issue keys present in assigned_issues.\n"
-                "Propose realistic positive hour allocations summing toward remaining_hours "
-                "with concise, specific comments.\n"
-                "Return JSON matching JiraProposalOutput."
-            )
-        ),
+        SystemMessage(content=resolve_prompt("jira_planner", prompt_overrides)),
         HumanMessage(
             content=json.dumps(
                 {

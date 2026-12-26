@@ -66,10 +66,11 @@ If a spec does not change the standard, explicitly write `Skill Impact: None` in
 - `skills/LangGraph-init/` — evolving project-standard skill (`SKILL.md`)
 - `personal_agent/` — main Python package:
   - `state.py` — pure LangGraph state schemas & trace reducer
+  - `agents_registry.py` — single source of truth for agent metadata, default prompts, and tool inspection
   - `runner.py` — async SQLite checkpointer & `AgentRunner`
-  - `scheduler.py` — APScheduler weekday cron jobs (with optional notification callback)
+  - `scheduler.py` — APScheduler cron jobs with editable 5-field cron overrides (plus optional notification callback)
   - `telegram_bot.py` — optional single-file Telegram long-polling entry point (fail-closed allowlist + HITL inline buttons)
-  - `config/` — typed `.env` settings, `runtime.py` (`data/runtime_config.json` write-only overrides for Telegram, provider API keys & model routing), profile loader & multi-model LLM factory
+  - `config/` — typed `.env` settings, `runtime.py` (`data/runtime_config.json` write-only overrides for Telegram, provider API keys, webhook secret, model routing, prompts & triggers), profile loader & multi-model LLM factory
   - `integrations/` — `Protocol` interfaces and default unconfigured adapters (real adapters plug in here)
   - `tools/` — reusable `@tool` factories (`email.py`, `jira.py`, one file per tool domain)
   - `graphs/` — `supervisor.py` (with `ToolNode` read-only chat loop) and 2-file subgraphs (`email_jobs/`, `jira/`)

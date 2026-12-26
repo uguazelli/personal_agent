@@ -26,21 +26,36 @@ JOB_SPECS: tuple[dict[str, Any], ...] = (
         "id": "email_jobs_morning",
         "name": "Morning Email & Job Check",
         "task": "email_jobs",
-        "day_of_week": "mon-fri",
-        "hour": 9,
-        "minute": 0,
+        "cron": "0 9 * * mon-fri",
         "schedule": "Mon-Fri 09:00",
+        "prompt": "Scheduled run: triage unread emails and review matching jobs.",
+        "enabled": True,
     },
     {
         "id": "jira_hours_eod",
         "name": "End-of-Day Jira Hours",
         "task": "jira_hours",
-        "day_of_week": "mon-fri",
-        "hour": 17,
-        "minute": 30,
+        "cron": "30 17 * * mon-fri",
         "schedule": "Mon-Fri 17:30",
+        "prompt": "Scheduled run: propose daily Jira worklogs.",
+        "enabled": True,
     },
 )
+
+
+def validate_cron_expression(cron_expr: str) -> str:
+    """Validate a 5-field crontab expression and return the normalized string."""
+    normalized = " ".join(cron_expr.strip().split())
+    if not normalized:
+        raise ValueError("Cron expression cannot be empty.")
+    try:
+        CronTrigger.from_crontab(normalized)
+    except Exception as exc:
+        raise ValueError(
+            f"Invalid cron expression {cron_expr!r}. "
+            "Expected 5 fields like '0 9 * * mon-fri'."
+        ) from exc
+    return normalized
 
 
 class AgentScheduler:
@@ -51,27 +66,58 @@ class AgentScheduler:
         runner: Any,
         settings: Settings | None = None,
         on_run_complete: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+        trigger_overrides: dict[str, dict[str, Any]] | None = None,
     ) -> None:
         self.runner = runner
         self.settings = settings or get_settings()
         self._tz = _resolve_timezone(self.settings.timezone)
         self._scheduler: AsyncIOScheduler | None = None
         self._on_run_complete = on_run_complete
+        self._trigger_overrides: dict[str, dict[str, Any]] = dict(trigger_overrides or {})
 
-    def reconfigure(self, *, enabled: bool, timezone: str) -> None:
+    def _effective_job_spec(self, spec: dict[str, Any]) -> dict[str, Any]:
+        override = self._trigger_overrides.get(spec["id"], {})
+        enabled = bool(override["enabled"]) if "enabled" in override else bool(spec["enabled"])
+        raw_cron = str(override.get("cron") or spec["cron"]).strip()
+        try:
+            cron = validate_cron_expression(raw_cron)
+        except ValueError:
+            logger.warning("Invalid cron override %r for %s; using default", raw_cron, spec["id"])
+            cron = spec["cron"]
+        raw_prompt = str(override.get("prompt") or "").strip()
+        prompt = raw_prompt or spec["prompt"]
+        return {
+            **spec,
+            "enabled": enabled,
+            "cron": cron,
+            "prompt": prompt,
+            "schedule": cron if cron != spec["cron"] else spec["schedule"],
+        }
+
+    def reconfigure(
+        self,
+        *,
+        enabled: bool,
+        timezone: str,
+        trigger_overrides: dict[str, dict[str, Any]] | None = None,
+    ) -> None:
         """Apply updated scheduler settings and restart cleanly in place."""
         self.stop()
         self.settings = self.settings.model_copy(
             update={"scheduler_enabled": enabled, "timezone": timezone}
         )
+        if trigger_overrides is not None:
+            self._trigger_overrides = dict(trigger_overrides)
         self._tz = _resolve_timezone(self.settings.timezone)
         self.start()
 
     async def _run_job(self, job_id: str, task: ScheduledTask) -> None:
         """Execute a scheduled task while isolating failures from the scheduler loop."""
         logger.info("Running scheduled job %s (task=%s)", job_id, task)
+        raw_spec = next((s for s in JOB_SPECS if s["id"] == job_id), None)
+        prompt = self._effective_job_spec(raw_spec)["prompt"] if raw_spec else None
         try:
-            run = await self.runner.trigger_scheduled(task)
+            run = await self.runner.trigger_scheduled(task, prompt=prompt)
             if self._on_run_complete is not None and isinstance(run, dict):
                 await self._on_run_complete(run)
         except Exception:
@@ -88,13 +134,12 @@ class AgentScheduler:
             return
 
         scheduler = AsyncIOScheduler(timezone=self._tz)
-        for spec in JOB_SPECS:
-            trigger = CronTrigger(
-                day_of_week=spec["day_of_week"],
-                hour=spec["hour"],
-                minute=spec["minute"],
-                timezone=self._tz,
-            )
+        scheduled_count = 0
+        for raw_spec in JOB_SPECS:
+            spec = self._effective_job_spec(raw_spec)
+            if not spec["enabled"]:
+                continue
+            trigger = CronTrigger.from_crontab(spec["cron"], timezone=self._tz)
             scheduler.add_job(
                 self._run_job,
                 trigger=trigger,
@@ -105,12 +150,13 @@ class AgentScheduler:
                 coalesce=True,
                 misfire_grace_time=300,
             )
+            scheduled_count += 1
 
         scheduler.start()
         self._scheduler = scheduler
         logger.info(
-            "Scheduler started with %d weekday jobs (timezone=%s)",
-            len(JOB_SPECS),
+            "Scheduler started with %d active job(s) (timezone=%s)",
+            scheduled_count,
             self._tz.key,
         )
 
@@ -132,7 +178,8 @@ class AgentScheduler:
                 live_jobs[job.id] = job
 
         jobs_out: list[dict[str, Any]] = []
-        for spec in JOB_SPECS:
+        for raw_spec in JOB_SPECS:
+            spec = self._effective_job_spec(raw_spec)
             live = live_jobs.get(spec["id"])
             next_run = (
                 live.next_run_time.isoformat()
@@ -144,6 +191,12 @@ class AgentScheduler:
                     "id": spec["id"],
                     "name": spec["name"],
                     "task": spec["task"],
+                    "type": "schedule",
+                    "enabled": spec["enabled"],
+                    "cron": spec["cron"],
+                    "default_cron": raw_spec["cron"],
+                    "prompt": spec["prompt"],
+                    "default_prompt": raw_spec["prompt"],
                     "schedule": spec["schedule"],
                     "next_run_time": next_run,
                 }

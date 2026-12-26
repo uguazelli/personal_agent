@@ -96,16 +96,21 @@
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
           </svg>
-          <span>Runs &amp; Trace</span>
+          <span>Runs</span>
         </a>
-        <a href="#models" class="nav-item" data-nav="models">
+        <a href="#agents" class="nav-item" data-nav="agents">
           <svg viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="3" y="3" width="7" height="7" rx="1" />
-            <rect x="14" y="3" width="7" height="7" rx="1" />
-            <rect x="3" y="14" width="7" height="7" rx="1" />
-            <rect x="14" y="14" width="7" height="7" rx="1" />
+            <rect x="4" y="4" width="16" height="16" rx="3" />
+            <path d="M9 10h.01M15 10h.01M9 15h6" />
           </svg>
-          <span>Models &amp; Schedule</span>
+          <span>Agents</span>
+        </a>
+        <a href="#triggers" class="nav-item" data-nav="triggers">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 7v5l3 2" />
+          </svg>
+          <span>Triggers</span>
         </a>
         <a href="#settings" class="nav-item" data-nav="settings">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -115,24 +120,6 @@
           <span>Settings</span>
         </a>
       </nav>
-
-      <div class="sidebar-group">
-        <div class="sidebar-group-label">Quick Triggers</div>
-        <button id="btnTriggerEmail" class="trigger-btn trigger-btn-primary" type="button">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="2" y="4" width="20" height="16" rx="2" />
-            <path d="M22 6l-10 7L2 6" />
-          </svg>
-          <span class="trigger-label">Check Emails &amp; Jobs</span>
-        </button>
-        <button id="btnTriggerJira" class="trigger-btn" type="button">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="12" cy="12" r="9" />
-            <path d="M12 7v5l3 2" />
-          </svg>
-          <span class="trigger-label">Fill Jira Hours</span>
-        </button>
-      </div>
 
       <div class="sidebar-footer">
         <div class="status-list" aria-label="Service status">
@@ -165,7 +152,7 @@
               Chat
               <span id="activeThreadBadge" class="badge badge-muted mono" hidden></span>
             </h1>
-            <p class="view-subtitle">Route requests through the multi-model supervisor.</p>
+            <p class="view-subtitle">Talk to your assistant or ask it to run a task.</p>
           </div>
           <div class="view-header-actions">
             <button id="btnNewThread" class="btn btn-sm" type="button">New thread</button>
@@ -175,39 +162,17 @@
         <div class="chat-layout">
           <div id="chatMessages" class="chat-stream" role="log" aria-live="polite">
             <div class="chat-empty">
-              <div class="empty-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24">
-                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                </svg>
-              </div>
-              <h2 class="empty-title">What would you like to delegate?</h2>
-              <p class="empty-desc">
-                The supervisor routes messages to specialized subgraphs and pauses before every external write for your approval.
-              </p>
-              <div class="starter-grid">
-                <button class="starter-card" type="button" data-prompt="Check my unread emails and matching job leads, and draft replies or applications.">
-                  <span class="starter-title">Triage emails &amp; jobs</span>
-                  <span class="starter-desc">Classify unread inbox items and draft replies or job applications.</span>
-                </button>
-                <button class="starter-card" type="button" data-prompt="Propose my Jira worklogs for today based on my assigned issues.">
-                  <span class="starter-title">Propose Jira hours</span>
-                  <span class="starter-desc">Draft today's worklog entries with validation guardrails.</span>
-                </button>
-                <button class="starter-card" type="button" data-prompt="What Jira tickets are currently assigned to me?">
-                  <span class="starter-title">Assigned Jira tickets</span>
-                  <span class="starter-desc">Run a read-only lookup across your active tickets.</span>
-                </button>
-              </div>
+              <p class="empty-desc">No messages yet. Ask a question or give a task below.</p>
             </div>
           </div>
 
           <div class="composer-shell">
             <form id="chatForm" class="composer-form">
-              <label for="chatInput" class="sr-only">Message the supervisor</label>
+              <label for="chatInput" class="sr-only">Message your assistant</label>
               <textarea
                 id="chatInput"
                 rows="2"
-                placeholder="Ask the supervisor to triage emails, propose Jira hours, or answer a question…"
+                placeholder="Write a message…"
               ></textarea>
               <div class="composer-bar">
                 <span class="composer-hint">Enter to send · Shift+Enter for newline</span>
@@ -226,7 +191,7 @@
               Approvals
               <span id="approvalCountBadge" class="badge badge-muted">0 pending</span>
             </h1>
-            <p class="view-subtitle">Review and edit proposed actions before execution.</p>
+            <p class="view-subtitle">Review and edit proposed actions before anything is sent.</p>
           </div>
           <div class="view-header-actions">
             <button id="btnRefreshApprovals" class="btn btn-sm" type="button">Refresh</button>
@@ -238,27 +203,27 @@
         </div>
       </section>
 
-      <!-- View 3: Runs & Trace -->
+      <!-- View 3: Runs -->
       <section id="view-runs" class="view" data-view="runs" aria-labelledby="heading-runs" hidden>
         <header class="view-header">
           <div class="view-header-text">
-            <h1 id="heading-runs" class="view-title">Runs &amp; Trace</h1>
-            <p class="view-subtitle">Inspect execution history, models invoked, and node-by-node timelines.</p>
+            <h1 id="heading-runs" class="view-title">Runs</h1>
+            <p class="view-subtitle">Past executions, models used, and step-by-step history.</p>
           </div>
           <div class="view-header-actions">
             <button id="btnRefreshRuns" class="btn btn-sm" type="button">Refresh</button>
           </div>
         </header>
 
-        <div class="view-body runs-split">
-          <div class="panel runs-list-panel">
+        <div class="view-body split-layout">
+          <div class="panel split-list-panel">
             <div class="panel-header">
               <span class="panel-title">History</span>
               <div class="filter-pills" role="group" aria-label="Filter runs">
                 <button type="button" class="filter-pill active" data-run-filter="all">All</button>
                 <button type="button" class="filter-pill" data-run-filter="waiting_approval">Waiting</button>
                 <button type="button" class="filter-pill" data-run-filter="completed">Completed</button>
-                <button type="button" class="filter-pill" data-run-filter="scheduler">Scheduler</button>
+                <button type="button" class="filter-pill" data-run-filter="scheduler">Scheduled</button>
               </div>
             </div>
             <div id="runsList" class="runs-list">
@@ -268,86 +233,143 @@
 
           <div class="panel trace-panel">
             <div id="traceInspector" class="trace-inspector">
-              <div class="empty-inline">Select a run to inspect its node-by-node trace.</div>
+              <div class="empty-inline">Select a run to inspect its steps.</div>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- View 4: Models & Schedule -->
-      <section id="view-models" class="view" data-view="models" aria-labelledby="heading-models" hidden>
+      <!-- View 4: Agents (Master-Detail Inspector) -->
+      <section id="view-agents" class="view" data-view="agents" aria-labelledby="heading-agents" hidden>
         <header class="view-header">
           <div class="view-header-text">
-            <h1 id="heading-models" class="view-title">Models &amp; Schedule</h1>
-            <p class="view-subtitle">LLM role routing and weekday cron schedules.</p>
+            <h1 id="heading-agents" class="view-title">Agents</h1>
+            <p class="view-subtitle">Select an agent to view its model, tools, and instructions.</p>
           </div>
           <div class="view-header-actions">
-            <button id="btnRefreshModels" class="btn btn-sm" type="button">Refresh</button>
+            <button id="btnRefreshAgents" class="btn btn-sm" type="button">Refresh</button>
           </div>
         </header>
 
-        <div class="view-body">
-          <div class="panel">
+        <div class="view-body split-layout agents-split">
+          <div class="panel split-list-panel">
             <div class="panel-header">
-              <div>
-                <h2 class="panel-title">API Keys Configured</h2>
-                <p class="panel-desc">Boolean status only — secret values are never exposed.</p>
-              </div>
+              <span class="panel-title">Your Agents</span>
             </div>
-            <div class="panel-body">
-              <div id="apiKeysPanel" class="key-pills"></div>
+            <div id="agentsMasterList" class="master-list">
+              <div class="empty-inline">Loading agents…</div>
             </div>
           </div>
 
-          <div class="panel">
-            <div class="panel-header">
-              <div>
-                <h2 class="panel-title">Active Role Routing</h2>
-                <p class="panel-desc">Defaults from <code class="mono">config/models.yaml</code>; UI edits save to <code class="mono">data/runtime_config.json</code>.</p>
-              </div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button id="btnResetModels" class="btn btn-danger btn-sm" type="button">Reset to models.yaml</button>
-                <button id="btnSaveModels" class="btn btn-primary btn-sm" type="button">Save Routing</button>
-              </div>
-            </div>
-            <div id="modelsTableWrap" class="table-wrap">
-              <div class="empty-inline">Loading models…</div>
-            </div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-header">
-              <div>
-                <h2 class="panel-title">APScheduler Jobs</h2>
-                <p class="panel-desc">Weekday cron tasks configured against the runner.</p>
-              </div>
-            </div>
-            <div id="schedulerTableWrap" class="table-wrap">
-              <div class="empty-inline">Loading scheduler…</div>
-            </div>
+          <div id="agentInspector" class="panel agent-inspector">
+            <div class="empty-inline">Select an agent to edit its configuration.</div>
           </div>
         </div>
       </section>
 
-      <!-- View 5: Settings -->
+      <!-- View 5: Triggers (Stacked Cards) -->
+      <section id="view-triggers" class="view" data-view="triggers" aria-labelledby="heading-triggers" hidden>
+        <header class="view-header">
+          <div class="view-header-text">
+            <h1 id="heading-triggers" class="view-title">Triggers</h1>
+            <p class="view-subtitle">Automatic schedules and incoming webhooks that start an agent.</p>
+          </div>
+          <div class="view-header-actions">
+            <button id="btnRefreshTriggers" class="btn btn-sm" type="button">Refresh</button>
+          </div>
+        </header>
+
+        <div class="view-body view-body-narrow">
+          <form id="triggersForm" class="settings-form">
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">Scheduler (Master Switch)</h2>
+                  <p class="panel-desc">Turns all automatic cron triggers on or off at once. Webhooks and <strong>Run now</strong> still work when paused.</p>
+                </div>
+                <span id="schedStatusBadge" class="badge badge-muted">Checking…</span>
+              </div>
+              <div class="panel-body sched-bar">
+                <label class="toggle-row" for="trigSchedEnabled">
+                  <input type="checkbox" id="trigSchedEnabled" />
+                  <span>
+                    <strong>Run scheduled triggers automatically</strong>
+                    <span class="toggle-desc">Applies right away without restarting. Each trigger below can still be enabled or paused individually.</span>
+                  </span>
+                </label>
+
+                <div class="field sched-tz-field">
+                  <label class="field-label" for="trigTimezone">Timezone</label>
+                  <input
+                    type="text"
+                    id="trigTimezone"
+                    class="mono"
+                    placeholder="America/Sao_Paulo"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div class="section-heading-row">
+              <h2 class="section-heading">Scheduled Triggers</h2>
+            </div>
+            <div id="triggersCardsList" class="cards-stack">
+              <div class="empty-inline">Loading triggers…</div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">Webhooks</h2>
+                  <p class="panel-desc">Start an agent from another app with a POST request.</p>
+                </div>
+              </div>
+              <div class="panel-body form-stack">
+                <div class="field">
+                  <label class="field-label" for="trigWebhookSecret">
+                    Webhook Secret <span class="muted">(optional, sent in <code class="mono">X-Webhook-Token</code>)</span>
+                  </label>
+                  <div class="input-row">
+                    <input
+                      type="password"
+                      id="trigWebhookSecret"
+                      autocomplete="off"
+                      placeholder="Leave blank to allow requests without a token"
+                    />
+                    <button id="btnClearWebhookSecret" type="button" class="btn btn-danger btn-sm">Clear</button>
+                  </div>
+                  <div id="webhookSecretHint" class="field-hint"></div>
+                </div>
+                <div id="webhooksList" class="webhooks-list"></div>
+              </div>
+            </div>
+
+            <div class="form-footer">
+              <button id="btnSaveTriggers" type="submit" class="btn btn-primary">Save Triggers</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- View 6: Settings -->
       <section id="view-settings" class="view" data-view="settings" aria-labelledby="heading-settings" hidden>
         <header class="view-header">
           <div class="view-header-text">
             <h1 id="heading-settings" class="view-title">Settings</h1>
-            <p class="view-subtitle">Appearance, Telegram bot integration, and weekday scheduling.</p>
+            <p class="view-subtitle">Appearance, model provider keys, and Telegram bot.</p>
           </div>
           <div class="view-header-actions">
             <button id="btnReloadSettings" class="btn btn-sm" type="button">Reload</button>
           </div>
         </header>
 
-        <div class="view-body view-body-narrow">
+        <div class="view-body view-body-settings">
           <!-- Appearance Card -->
           <div class="panel">
             <div class="panel-header">
               <div>
                 <h2 class="panel-title">Appearance</h2>
-                <p class="panel-desc">Choose how the workspace adapts to light and dark themes.</p>
+                <p class="panel-desc">Choose light, dark, or follow your device setting.</p>
               </div>
             </div>
             <div class="panel-body">
@@ -385,13 +407,90 @@
             </div>
           </div>
 
-          <!-- Runtime Settings Form (Telegram + Scheduler) -->
+          <!-- Runtime Settings Form (LLM Providers + Telegram) -->
           <form id="settingsForm" class="settings-form">
             <div class="panel">
               <div class="panel-header">
                 <div>
+                  <h2 class="panel-title">LLM Provider Keys</h2>
+                  <p class="panel-desc">Keys are write-only and never sent back to the browser.</p>
+                </div>
+              </div>
+              <div class="panel-body provider-accordion">
+                <details class="provider-item">
+                  <summary class="provider-summary">
+                    <span class="provider-name">OpenRouter <span class="muted">(default)</span></span>
+                    <span id="badgeOpenrouterKey" class="badge badge-muted">Not set</span>
+                  </summary>
+                  <div class="provider-body">
+                    <label class="field-label" for="setOpenrouterKey">API Key</label>
+                    <div class="input-row">
+                      <input type="password" id="setOpenrouterKey" autocomplete="off" placeholder="sk-or-..." />
+                      <button type="button" class="btn btn-danger btn-sm" data-clear-secret="openrouter_api_key">Clear</button>
+                    </div>
+                  </div>
+                </details>
+
+                <details class="provider-item">
+                  <summary class="provider-summary">
+                    <span class="provider-name">OpenAI</span>
+                    <span id="badgeOpenaiKey" class="badge badge-muted">Not set</span>
+                  </summary>
+                  <div class="provider-body">
+                    <label class="field-label" for="setOpenaiKey">API Key</label>
+                    <div class="input-row">
+                      <input type="password" id="setOpenaiKey" autocomplete="off" placeholder="sk-..." />
+                      <button type="button" class="btn btn-danger btn-sm" data-clear-secret="openai_api_key">Clear</button>
+                    </div>
+                  </div>
+                </details>
+
+                <details class="provider-item">
+                  <summary class="provider-summary">
+                    <span class="provider-name">Google Gemini</span>
+                    <span id="badgeGoogleKey" class="badge badge-muted">Not set</span>
+                  </summary>
+                  <div class="provider-body">
+                    <label class="field-label" for="setGoogleKey">API Key</label>
+                    <div class="input-row">
+                      <input type="password" id="setGoogleKey" autocomplete="off" placeholder="AIza..." />
+                      <button type="button" class="btn btn-danger btn-sm" data-clear-secret="google_api_key">Clear</button>
+                    </div>
+                  </div>
+                </details>
+
+                <details class="provider-item">
+                  <summary class="provider-summary">
+                    <span class="provider-name">Anthropic</span>
+                    <span id="badgeAnthropicKey" class="badge badge-muted">Not set</span>
+                  </summary>
+                  <div class="provider-body">
+                    <label class="field-label" for="setAnthropicKey">API Key</label>
+                    <div class="input-row">
+                      <input type="password" id="setAnthropicKey" autocomplete="off" placeholder="sk-ant-..." />
+                      <button type="button" class="btn btn-danger btn-sm" data-clear-secret="anthropic_api_key">Clear</button>
+                    </div>
+                  </div>
+                </details>
+
+                <details class="provider-item">
+                  <summary class="provider-summary">
+                    <span class="provider-name">Ollama <span class="muted">(local)</span></span>
+                    <span id="badgeOllamaUrl" class="badge badge-muted mono">localhost</span>
+                  </summary>
+                  <div class="provider-body">
+                    <label class="field-label" for="setOllamaUrl">Base URL</label>
+                    <input type="text" id="setOllamaUrl" class="mono" placeholder="http://localhost:11434" />
+                  </div>
+                </details>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
                   <h2 class="panel-title">Telegram Bot</h2>
-                  <p class="panel-desc">Optional long-polling bot with fail-closed allowlist and HITL buttons.</p>
+                  <p class="panel-desc">Chat and approve actions from Telegram.</p>
                 </div>
                 <span id="tgStatusBadge" class="badge badge-muted">
                   <span class="badge-dot" aria-hidden="true"></span>
@@ -405,13 +504,13 @@
                   <input type="checkbox" id="setTgEnabled" />
                   <span>
                     <strong>Enable Telegram bot</strong>
-                    <span class="toggle-desc">Starts long polling when token and allowed user IDs are set.</span>
+                    <span class="toggle-desc">Runs when both a token and allowed user IDs are configured.</span>
                   </span>
                 </label>
 
                 <div class="field">
                   <label class="field-label" for="setTgToken">
-                    Telegram Bot Token <span class="muted">(write-only — never returned)</span>
+                    Bot Token <span class="muted">(write-only)</span>
                   </label>
                   <div class="input-row">
                     <input
@@ -427,7 +526,7 @@
 
                 <div class="field">
                   <label class="field-label" for="setTgAllowed">
-                    Allowed Telegram User IDs <span class="muted">(comma-separated, fail-closed)</span>
+                    Allowed User IDs <span class="muted">(comma-separated)</span>
                   </label>
                   <input
                     type="text"
@@ -439,95 +538,26 @@
               </div>
             </div>
 
-            <div class="panel">
-              <div class="panel-header">
-                <div>
-                  <h2 class="panel-title">LLM Providers</h2>
-                  <p class="panel-desc">Write-only API keys stored in <code class="mono">data/runtime_config.json</code> (never returned).</p>
-                </div>
-              </div>
-              <div class="panel-body form-stack">
-                <div class="field">
-                  <label class="field-label" for="setOpenrouterKey">
-                    OpenRouter API Key <span class="muted">(default router)</span>
-                  </label>
-                  <div class="input-row">
-                    <input type="password" id="setOpenrouterKey" autocomplete="off" placeholder="sk-or-..." />
-                    <button type="button" class="btn btn-danger btn-sm" data-clear-secret="openrouter_api_key">Clear</button>
-                  </div>
-                  <div id="hintOpenrouterKey" class="field-hint"></div>
-                </div>
-
-                <div class="field">
-                  <label class="field-label" for="setOpenaiKey">OpenAI API Key</label>
-                  <div class="input-row">
-                    <input type="password" id="setOpenaiKey" autocomplete="off" placeholder="sk-..." />
-                    <button type="button" class="btn btn-danger btn-sm" data-clear-secret="openai_api_key">Clear</button>
-                  </div>
-                  <div id="hintOpenaiKey" class="field-hint"></div>
-                </div>
-
-                <div class="field">
-                  <label class="field-label" for="setGoogleKey">Google Gemini API Key</label>
-                  <div class="input-row">
-                    <input type="password" id="setGoogleKey" autocomplete="off" placeholder="AIza..." />
-                    <button type="button" class="btn btn-danger btn-sm" data-clear-secret="google_api_key">Clear</button>
-                  </div>
-                  <div id="hintGoogleKey" class="field-hint"></div>
-                </div>
-
-                <div class="field">
-                  <label class="field-label" for="setAnthropicKey">Anthropic API Key</label>
-                  <div class="input-row">
-                    <input type="password" id="setAnthropicKey" autocomplete="off" placeholder="sk-ant-..." />
-                    <button type="button" class="btn btn-danger btn-sm" data-clear-secret="anthropic_api_key">Clear</button>
-                  </div>
-                  <div id="hintAnthropicKey" class="field-hint"></div>
-                </div>
-
-                <div class="field">
-                  <label class="field-label" for="setOllamaUrl">Ollama Base URL</label>
-                  <input type="text" id="setOllamaUrl" class="mono" placeholder="http://localhost:11434" />
-                </div>
-              </div>
-            </div>
-
-            <div class="panel">
-              <div class="panel-header">
-                <div>
-                  <h2 class="panel-title">Scheduler</h2>
-                  <p class="panel-desc">Runs email/job triage at 09:00 and Jira proposals at 17:30 on weekdays.</p>
-                </div>
-              </div>
-              <div class="panel-body form-stack">
-                <label class="toggle-row" for="setSchedEnabled">
-                  <input type="checkbox" id="setSchedEnabled" />
-                  <span>
-                    <strong>Enable weekday scheduler</strong>
-                    <span class="toggle-desc">Applies immediately without restarting the container.</span>
-                  </span>
-                </label>
-
-                <div class="field">
-                  <label class="field-label" for="setTimezone">Timezone</label>
-                  <input
-                    type="text"
-                    id="setTimezone"
-                    class="mono"
-                    placeholder="America/Sao_Paulo"
-                  />
-                </div>
-              </div>
-            </div>
-
             <div class="form-footer">
-              <button id="btnSaveSettings" type="submit" class="btn btn-primary">Save &amp; Apply</button>
+              <button id="btnSaveSettings" type="submit" class="btn btn-primary">Save Settings</button>
             </div>
           </form>
         </div>
       </section>
     </main>
   </div>
+
+  <!-- Reusable Native Confirmation Dialog -->
+  <dialog id="confirmDialog" class="confirm-dialog" aria-labelledby="confirmDialogTitle">
+    <form method="dialog" class="confirm-dialog-form">
+      <h1 id="confirmDialogTitle" class="confirm-dialog-title">Confirm action</h1>
+      <p id="confirmDialogMessage" class="confirm-dialog-message"></p>
+      <div class="confirm-dialog-actions">
+        <button type="submit" value="cancel" class="btn btn-sm" autofocus>Cancel</button>
+        <button type="submit" value="confirm" id="confirmDialogOk" class="btn btn-primary btn-sm">Confirm</button>
+      </div>
+    </form>
+  </dialog>
 
   <div id="toastWrap" class="toast-wrap" role="status" aria-live="polite" aria-atomic="false"></div>
 </body>

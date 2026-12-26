@@ -2,7 +2,7 @@
   "use strict";
 
   const THEME_STORAGE_KEY = "color-scheme";
-  const VALID_VIEWS = new Set(["chat", "approvals", "runs", "models", "settings"]);
+  const VALID_VIEWS = new Set(["chat", "approvals", "runs", "agents", "triggers", "settings"]);
 
   const state = {
     activeView: "chat",
@@ -12,12 +12,15 @@
     runFilter: "all",
     selectedRunId: null,
     selectedRunDetail: null,
+    agents: [],
+    supportedProviders: ["openrouter", "gemini", "anthropic", "openai", "ollama"],
+    selectedAgentId: null,
   };
 
   const el = (id) => document.getElementById(id);
 
   // ---------------------------------------------------------------------------
-  // Utilities
+  // Utilities & Human-Readable Formatters
   // ---------------------------------------------------------------------------
 
   function escapeHtml(value) {
@@ -43,8 +46,55 @@
       day: "numeric",
       hour: "2-digit",
       minute: "2-digit",
-      second: "2-digit",
     });
+  }
+
+  function formatStatusLabel(status) {
+    const map = {
+      completed: "Completed",
+      waiting_approval: "Waiting for approval",
+    };
+    return map[status] || status || "Unknown";
+  }
+
+  function formatIntentLabel(intent) {
+    const map = {
+      email_jobs: "Email & Jobs",
+      jira_hours: "Jira Hours",
+      direct_chat: "Direct Chat",
+    };
+    return map[intent] || intent || "";
+  }
+
+  function formatSourceLabel(source) {
+    const map = {
+      scheduler: "Scheduled",
+      user: "Chat",
+    };
+    return map[source] || source || "";
+  }
+
+  function describeCron(expr) {
+    const parts = String(expr || "").trim().split(/\s+/);
+    if (parts.length !== 5) return "Expected 5 fields: min hour day month weekday";
+    const [min, hour, dom, month, dow] = parts;
+    const isNum = (v) => /^\d+$/.test(v);
+    if (dom === "*" && month === "*" && isNum(min) && isNum(hour)) {
+      const hh = hour.padStart(2, "0");
+      const mm = min.padStart(2, "0");
+      const dowNorm = dow.toLowerCase();
+      if (dowNorm === "*") return `Every day at ${hh}:${mm}`;
+      if (dowNorm === "mon-fri" || dowNorm === "1-5") return `Weekdays at ${hh}:${mm}`;
+      if (dowNorm === "sat,sun" || dowNorm === "0,6") return `Weekends at ${hh}:${mm}`;
+      return `At ${hh}:${mm} on ${dow}`;
+    }
+    if (min.startsWith("*/") && hour === "*" && dom === "*" && month === "*" && dow === "*") {
+      return `Every ${min.slice(2)} minutes`;
+    }
+    if (min === "0" && hour.startsWith("*/") && dom === "*" && month === "*" && dow === "*") {
+      return `Every ${hour.slice(2)} hours`;
+    }
+    return `Custom schedule (${expr.trim()})`;
   }
 
   function toast(message, kind = "info") {
@@ -58,6 +108,30 @@
       node.style.transition = "opacity 0.2s ease";
       setTimeout(() => node.remove(), 220);
     }, 3800);
+  }
+
+  function confirmAction({ title, message, confirmLabel = "Confirm", danger = false }) {
+    const dialog = el("confirmDialog");
+    if (!dialog || typeof dialog.showModal !== "function") {
+      return Promise.resolve(window.confirm(message || title));
+    }
+    el("confirmDialogTitle").textContent = title || "Confirm action";
+    el("confirmDialogMessage").textContent = message || "";
+    const okBtn = el("confirmDialogOk");
+    okBtn.textContent = confirmLabel;
+    okBtn.className = danger ? "btn btn-danger btn-sm" : "btn btn-primary btn-sm";
+    dialog.returnValue = "";
+
+    return new Promise((resolve) => {
+      const onClose = () => {
+        const accepted = dialog.returnValue === "confirm";
+        dialog.returnValue = "";
+        dialog.removeEventListener("close", onClose);
+        resolve(accepted);
+      };
+      dialog.addEventListener("close", onClose);
+      dialog.showModal();
+    });
   }
 
   async function apiFetch(url, options = {}) {
@@ -79,13 +153,14 @@
   }
 
   function statusBadge(status) {
+    const label = escapeHtml(formatStatusLabel(status));
     if (status === "completed") {
-      return `<span class="badge badge-emerald"><span class="badge-dot" aria-hidden="true"></span>completed</span>`;
+      return `<span class="badge badge-emerald"><span class="badge-dot" aria-hidden="true"></span>${label}</span>`;
     }
     if (status === "waiting_approval") {
-      return `<span class="badge badge-amber"><span class="badge-dot" aria-hidden="true"></span>waiting_approval</span>`;
+      return `<span class="badge badge-amber"><span class="badge-dot" aria-hidden="true"></span>${label}</span>`;
     }
-    return `<span class="badge badge-muted">${escapeHtml(status || "unknown")}</span>`;
+    return `<span class="badge badge-muted">${label}</span>`;
   }
 
   function intentBadge(intent) {
@@ -95,14 +170,13 @@
       jira_hours: "badge-purple",
       direct_chat: "badge-muted",
     };
-    return `<span class="badge ${map[intent] || "badge-muted"}">${escapeHtml(intent)}</span>`;
+    return `<span class="badge ${map[intent] || "badge-muted"}">${escapeHtml(formatIntentLabel(intent))}</span>`;
   }
 
   function sourceBadge(source) {
     if (!source) return "";
-    return source === "scheduler"
-      ? `<span class="badge badge-purple">scheduler</span>`
-      : `<span class="badge badge-muted">${escapeHtml(source)}</span>`;
+    const cls = source === "scheduler" ? "badge-purple" : "badge-muted";
+    return `<span class="badge ${cls}">${escapeHtml(formatSourceLabel(source))}</span>`;
   }
 
   // ---------------------------------------------------------------------------
@@ -148,7 +222,6 @@
     const nextScheme = isDark ? "light" : "dark";
     const sourceLabel = stored ? stored[0].toUpperCase() + stored.slice(1) : "System";
 
-    // Sidebar footer quick toggle
     const sidebarBtn = el("btnThemeToggle");
     if (sidebarBtn) {
       sidebarBtn.setAttribute("aria-label", `Switch to ${nextScheme} theme (currently ${rendered})`);
@@ -161,19 +234,16 @@
       `;
     }
 
-    // Mobile header quick icon toggle
     const mobileBtn = el("btnThemeToggleMobile");
     if (mobileBtn) {
       mobileBtn.setAttribute("aria-label", `Switch to ${nextScheme} theme (currently ${rendered})`);
       mobileBtn.innerHTML = isDark ? ICONS.sun : ICONS.moon;
     }
 
-    // Settings 3-state segmented control
     const activeChoice = stored ?? "system";
-    const systemLabel = `System (${systemScheme === "dark" ? "Dark" : "Light"})`;
     const systemBtn = el("themeChoiceSystem");
     if (systemBtn) {
-      systemBtn.textContent = systemLabel;
+      systemBtn.textContent = `System (${systemScheme === "dark" ? "Dark" : "Light"})`;
     }
     document.querySelectorAll("[data-theme-choice]").forEach((btn) => {
       btn.setAttribute("aria-checked", String(btn.dataset.themeChoice === activeChoice));
@@ -182,8 +252,8 @@
     const hint = el("themeChoiceHint");
     if (hint) {
       hint.textContent = stored
-        ? `Explicitly set to ${stored}. Choose System to follow your OS preference again.`
-        : `Following your OS preference (currently ${systemScheme}).`;
+        ? `Set to ${stored}. Choose System to follow your device preference.`
+        : `Following your device preference (currently ${systemScheme}).`;
     }
   }
 
@@ -207,7 +277,6 @@
     const systemScheme = getSystemScheme();
     try {
       if (target === systemScheme) {
-        // Matches OS preference: remove explicit override so it returns to System.
         localStorage.removeItem(THEME_STORAGE_KEY);
         applyThemeMeta(null);
       } else {
@@ -220,11 +289,7 @@
     syncThemeUI();
   }
 
-  schemeQuery.addEventListener("change", () => {
-    // Do NOT retroactively remove stored value on OS change.
-    syncThemeUI();
-  });
-
+  schemeQuery.addEventListener("change", syncThemeUI);
   window.addEventListener("storage", (e) => {
     if (e.key === THEME_STORAGE_KEY || e.key === null) {
       applyThemeMeta(getStoredTheme());
@@ -233,16 +298,13 @@
   });
 
   // ---------------------------------------------------------------------------
-  // Sidebar Drawer (Mobile < 900px) & Hash View Router
+  // Sidebar Drawer & Hash View Router
   // ---------------------------------------------------------------------------
 
   function setSidebarOpen(open) {
-    const sidebar = el("sidebar");
-    const backdrop = el("sidebarBackdrop");
-    const menuBtn = el("btnMobileMenu");
-    sidebar.classList.toggle("open", open);
-    backdrop.hidden = !open;
-    menuBtn.setAttribute("aria-expanded", String(open));
+    el("sidebar").classList.toggle("open", open);
+    el("sidebarBackdrop").hidden = !open;
+    el("btnMobileMenu").setAttribute("aria-expanded", String(open));
   }
 
   function getViewFromHash() {
@@ -275,25 +337,15 @@
     setSidebarOpen(false);
   }
 
-  window.addEventListener("hashchange", () => {
-    navigateTo(getViewFromHash(), false);
-  });
-
-  // ---------------------------------------------------------------------------
-  // Sidebar Status Summary
-  // ---------------------------------------------------------------------------
+  window.addEventListener("hashchange", () => navigateTo(getViewFromHash(), false));
 
   function setStatusIndicator(containerId, tone, text) {
     const row = el(containerId);
     if (!row) return;
     const dot = row.querySelector(".status-dot");
     const label = row.querySelector(".status-text");
-    if (dot) {
-      dot.className = `status-dot status-dot-${tone}`;
-    }
-    if (label) {
-      label.textContent = text;
-    }
+    if (dot) dot.className = `status-dot status-dot-${tone}`;
+    if (label) label.textContent = text;
     row.title = text;
   }
 
@@ -306,46 +358,20 @@
     const badge = el("activeThreadBadge");
     if (state.activeThreadId) {
       badge.hidden = false;
-      badge.textContent = `thread: ${shortId(state.activeThreadId)}`;
-      badge.title = state.activeThreadId;
+      badge.textContent = shortId(state.activeThreadId);
+      badge.title = `Thread ID: ${state.activeThreadId}`;
     } else {
       badge.hidden = true;
     }
   }
 
-  function renderEmptyChat() {
-    return `
-      <div class="chat-empty">
-        <div class="empty-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24">
-            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-          </svg>
-        </div>
-        <h2 class="empty-title">What would you like to delegate?</h2>
-        <p class="empty-desc">
-          The supervisor routes messages to specialized subgraphs and pauses before every external write for your approval.
-        </p>
-        <div class="starter-grid">
-          <button class="starter-card" type="button" data-prompt="Check my unread emails and matching job leads, and draft replies or applications.">
-            <span class="starter-title">Triage emails &amp; jobs</span>
-            <span class="starter-desc">Classify unread inbox items and draft replies or job applications.</span>
-          </button>
-          <button class="starter-card" type="button" data-prompt="Propose my Jira worklogs for today based on my assigned issues.">
-            <span class="starter-title">Propose Jira hours</span>
-            <span class="starter-desc">Draft today's worklog entries with validation guardrails.</span>
-          </button>
-          <button class="starter-card" type="button" data-prompt="What Jira tickets are currently assigned to me?">
-            <span class="starter-title">Assigned Jira tickets</span>
-            <span class="starter-desc">Run a read-only lookup across your active tickets.</span>
-          </button>
-        </div>
-      </div>`;
-  }
-
   function renderChat() {
     const container = el("chatMessages");
     if (state.chatMessages.length === 0) {
-      container.innerHTML = renderEmptyChat();
+      container.innerHTML = `
+        <div class="chat-empty">
+          <p class="empty-desc">No messages yet. Ask a question or give a task below.</p>
+        </div>`;
       return;
     }
     container.innerHTML = state.chatMessages
@@ -363,11 +389,11 @@
         return `
           <article class="msg msg-assistant">
             <div class="msg-meta">
-              <span class="msg-author">Supervisor</span>
+              <span class="msg-author">Assistant</span>
               ${statusBadge(m.status)}
               ${intentBadge(m.intent)}
-              ${m.thread_id ? `<button type="button" class="inline-link" data-inspect-run="${escapeHtml(m.thread_id)}">Inspect trace</button>` : ""}
-              ${m.status === "waiting_approval" ? `<button type="button" class="inline-link" data-go-approvals="true">Review approval</button>` : ""}
+              ${m.thread_id ? `<button type="button" class="inline-link" data-inspect-run="${escapeHtml(m.thread_id)}">View steps</button>` : ""}
+              ${m.status === "waiting_approval" ? `<button type="button" class="inline-link" data-go-approvals="true">Open approvals</button>` : ""}
             </div>
             <div class="msg-body">${escapeHtml(m.text || "(no response)")}</div>
           </article>`;
@@ -401,7 +427,7 @@
       });
       renderChat();
       if (result.status === "waiting_approval") {
-        toast("Run paused for approval — open Approvals to review.", "info");
+        toast("Paused for your approval — open Approvals to review.", "info");
       }
       await Promise.all([loadRuns(false), selectRun(result.thread_id, false)]);
     } catch (err) {
@@ -439,27 +465,20 @@
             <svg viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
           </div>
           <h2 class="empty-title">All caught up</h2>
-          <p class="empty-desc">No paused runs are waiting for human review. Trigger a workflow to draft actions for approval.</p>
-          <div class="empty-state-actions">
-            <button type="button" class="btn btn-primary btn-sm" data-quick-trigger="email_jobs">Check Emails &amp; Jobs</button>
-            <button type="button" class="btn btn-sm" data-quick-trigger="jira_hours">Fill Jira Hours</button>
-          </div>
+          <p class="empty-desc">Nothing is waiting for your approval right now.</p>
         </div>`;
       return;
     }
 
     box.innerHTML = waiting.map((run) => renderApprovalCard(run)).join("");
 
-    // Wire live hour totals for Jira worklog tables
     box.querySelectorAll("[data-jira-card]").forEach((card) => {
       const updateTotal = () => {
         let sum = 0;
         card.querySelectorAll("tr[data-jira-row]").forEach((tr) => {
           const inc = tr.querySelector(".jira-include");
           const hrs = parseFloat(tr.querySelector(".jira-hours").value);
-          if ((!inc || inc.checked) && !Number.isNaN(hrs)) {
-            sum += hrs;
-          }
+          if ((!inc || inc.checked) && !Number.isNaN(hrs)) sum += hrs;
         });
         const target = card.querySelector(".jira-total");
         if (target) target.textContent = `${sum.toFixed(2)} h`;
@@ -481,9 +500,8 @@
           ${statusBadge(run.status)}
           ${intentBadge(run.intent)}
           ${sourceBadge(run.source)}
-          <span class="mono muted" style="font-size:11px;" title="${tid}">${shortId(run.thread_id)}</span>
         </div>
-        <button type="button" class="btn btn-sm" data-inspect-run="${tid}">View trace</button>
+        <button type="button" class="btn btn-sm" data-inspect-run="${tid}">View steps</button>
       </div>
       <p class="approval-summary">${escapeHtml(intr.summary || run.assistant_message || "Review and approve pending actions.")}</p>
     `;
@@ -493,33 +511,27 @@
         .map((item, idx) => {
           const isEmail = item.kind === "email_reply";
           const kindBadge = isEmail
-            ? `<span class="badge badge-sky">Email Reply</span>`
-            : `<span class="badge badge-purple">Job Application</span>`;
+            ? `<span class="badge badge-sky">Email reply</span>`
+            : `<span class="badge badge-purple">Job application</span>`;
           const title = isEmail
             ? `${item.subject || "(no subject)"} → ${item.to || item.sender || ""}`
             : `${item.title || ""} @ ${item.company || ""}`;
           const draftText = isEmail
             ? (item.body ?? item.draft ?? item.text ?? "")
             : (item.cover_note ?? item.body ?? item.draft ?? item.text ?? "");
-          const metaExtra = isEmail && item.email_id
-            ? `Email ID: ${escapeHtml(item.email_id)}`
-            : item.job_id
-              ? `Job ID: ${escapeHtml(item.job_id)}`
-              : "";
           const fieldId = `ej-text-${run.thread_id}-${idx}`.replace(/[^a-zA-Z0-9_-]/g, "");
           return `
             <div class="approval-item" data-ej-item data-item-id="${escapeHtml(item.id)}" data-item-kind="${escapeHtml(item.kind || "")}">
               <div class="approval-item-head">
                 <label class="check-wrap">
                   <input type="checkbox" class="ej-approved" checked />
-                  <span>Approve</span>
+                  <span>Include</span>
                 </label>
                 ${kindBadge}
-                <span style="font-size:12.5px;font-weight:600;">${escapeHtml(title || `Item ${idx + 1}`)}</span>
+                <span style="font-size:13px;font-weight:600;">${escapeHtml(title || `Item ${idx + 1}`)}</span>
               </div>
-              ${metaExtra ? `<div class="approval-item-meta mono">${metaExtra}</div>` : ""}
               <label for="${fieldId}" class="sr-only">Editable ${isEmail ? "reply body" : "cover note"}</label>
-              <textarea id="${fieldId}" class="ej-text" placeholder="Editable ${isEmail ? "reply body" : "cover note"}…">${escapeHtml(draftText)}</textarea>
+              <textarea id="${fieldId}" class="ej-text auto-textarea" placeholder="Editable ${isEmail ? "reply body" : "cover note"}…">${escapeHtml(draftText)}</textarea>
             </div>`;
         })
         .join("");
@@ -527,10 +539,10 @@
       return `
         <article class="approval-card" data-thread-id="${tid}" data-ej-card>
           ${header}
-          ${itemsHtml || `<div class="empty-inline">No items in payload.</div>`}
+          ${itemsHtml || `<div class="empty-inline">No items to review.</div>`}
           <div class="approval-actions">
-            <button type="button" class="btn btn-danger btn-sm" data-reject-all="${tid}">Reject All</button>
-            <button type="button" class="btn btn-success btn-sm" data-submit-ej="${tid}">Submit Decision</button>
+            <button type="button" class="btn btn-danger btn-sm" data-reject-all="${tid}">Reject all</button>
+            <button type="button" class="btn btn-success btn-sm" data-submit-ej="${tid}">Approve &amp; send</button>
           </div>
         </article>`;
     }
@@ -538,7 +550,7 @@
     if (type === "jira_worklog_approval" && Array.isArray(intr.entries)) {
       const warnings = Array.isArray(intr.warnings) ? intr.warnings : [];
       const warningsHtml = warnings.length
-        ? `<div class="warning-banner"><strong>Validation warnings</strong><ul>${warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul></div>`
+        ? `<div class="warning-banner"><strong>Checks flagged</strong><ul>${warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul></div>`
         : "";
 
       const rowsHtml = intr.entries
@@ -562,9 +574,9 @@
       return `
         <article class="approval-card" data-thread-id="${tid}" data-jira-card data-jira-date="${escapeHtml(intr.date || "")}">
           ${header}
-          <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:10px;">
+          <div style="font-size:13px;color:var(--text-muted);margin-bottom:10px;">
             Date: <strong class="mono" style="color:var(--text);">${escapeHtml(intr.date || "today")}</strong>
-            &nbsp;·&nbsp; Selected total: <strong class="jira-total mono" style="color:var(--text);">0.00 h</strong>
+            &nbsp;·&nbsp; Total: <strong class="jira-total mono" style="color:var(--text);">0.00 h</strong>
           </div>
           ${warningsHtml}
           <div class="table-wrap" style="border:1px solid var(--border);border-radius:var(--radius-sm);">
@@ -572,7 +584,7 @@
               <thead>
                 <tr>
                   <th><span class="sr-only">Include</span></th>
-                  <th>Issue Key</th>
+                  <th>Issue</th>
                   <th>Hours</th>
                   <th>Comment</th>
                 </tr>
@@ -581,8 +593,8 @@
             </table>
           </div>
           <div class="approval-actions">
-            <button type="button" class="btn btn-danger btn-sm" data-reject-all="${tid}">Reject All</button>
-            <button type="button" class="btn btn-success btn-sm" data-submit-jira="${tid}">Approve &amp; Log</button>
+            <button type="button" class="btn btn-danger btn-sm" data-reject-all="${tid}">Reject all</button>
+            <button type="button" class="btn btn-success btn-sm" data-submit-jira="${tid}">Approve &amp; log</button>
           </div>
         </article>`;
     }
@@ -592,8 +604,8 @@
       <article class="approval-card" data-thread-id="${tid}" data-generic-card>
         ${header}
         <pre class="json-view">${escapeHtml(JSON.stringify(intr, null, 2))}</pre>
-        <label for="${genId}" class="section-label" style="display:block;">Decision JSON (optional edit)</label>
-        <textarea id="${genId}" class="generic-decision mono" rows="3">{"approved": true}</textarea>
+        <label for="${genId}" class="section-label" style="display:block;">Decision JSON</label>
+        <textarea id="${genId}" class="generic-decision mono auto-textarea" rows="3">{"approved": true}</textarea>
         <div class="approval-actions">
           <button type="button" class="btn btn-danger btn-sm" data-reject-all="${tid}">Reject</button>
           <button type="button" class="btn btn-success btn-sm" data-submit-generic="${tid}">Approve</button>
@@ -608,7 +620,7 @@
         method: "POST",
         body: JSON.stringify({ decision }),
       });
-      toast(`Run ${shortId(threadId)} → ${result.status}`, "success");
+      toast(`Run updated: ${formatStatusLabel(result.status)}`, "success");
       if (state.activeThreadId === threadId) {
         state.chatMessages.push({
           role: "assistant",
@@ -621,13 +633,13 @@
       }
       await Promise.all([loadRuns(false), selectRun(result.thread_id, false)]);
     } catch (err) {
-      toast(`Resume failed: ${err.message}`, "error");
+      toast(`Could not resume run: ${err.message}`, "error");
       if (btn) btn.disabled = false;
     }
   }
 
   // ---------------------------------------------------------------------------
-  // Runs & Trace View
+  // Runs View
   // ---------------------------------------------------------------------------
 
   function getFilteredRuns() {
@@ -659,9 +671,8 @@
               <div class="run-row-badges">
                 ${statusBadge(r.status)}
                 ${intentBadge(r.intent)}
-                ${sourceBadge(r.source)}
               </div>
-              <span class="mono muted" style="font-size:11px;">${escapeHtml(fmtTime(r.updated_at))}</span>
+              <span class="muted" style="font-size:11px;">${escapeHtml(fmtTime(r.updated_at))}</span>
             </div>
             <div class="run-row-msg">${escapeHtml(preview)}</div>
           </button>`;
@@ -673,32 +684,39 @@
     const box = el("traceInspector");
     const run = state.selectedRunDetail;
     if (!run) {
-      box.innerHTML = `<div class="empty-inline">Select a run to inspect its node-by-node trace.</div>`;
+      box.innerHTML = `<div class="empty-inline">Select a run to inspect its steps.</div>`;
       return;
     }
 
     const trace = Array.isArray(run.trace) ? run.trace : [];
     const traceHtml = trace.length
-      ? trace
-          .map((step) => `
-            <div class="trace-step">
-              <div class="trace-head">
-                <span class="trace-node">${escapeHtml(step.node || "node")}</span>
-                ${step.model
-                  ? `<span class="badge badge-sky mono">${escapeHtml(step.model)}</span>`
-                  : `<span class="badge badge-muted">deterministic</span>`}
-                <span class="trace-time">${escapeHtml(fmtTime(step.timestamp))}</span>
+      ? `<div class="timeline-list">
+          ${trace
+            .map(
+              (step) => `
+            <div class="timeline-step">
+              <div class="timeline-dot" aria-hidden="true"></div>
+              <div class="trace-step">
+                <div class="trace-head">
+                  <span class="trace-node">${escapeHtml(step.node || "step")}</span>
+                  ${step.model
+                    ? `<span class="badge badge-sky mono">${escapeHtml(step.model)}</span>`
+                    : `<span class="badge badge-muted">Code</span>`}
+                  <span class="trace-time">${escapeHtml(fmtTime(step.timestamp))}</span>
+                </div>
+                <div class="trace-summary">${escapeHtml(step.summary || "")}</div>
               </div>
-              <div class="trace-summary">${escapeHtml(step.summary || "")}</div>
-            </div>`)
-          .join("")
-      : `<div class="empty-inline">No trace entries recorded for this run.</div>`;
+            </div>`
+            )
+            .join("")}
+        </div>`
+      : `<div class="empty-inline">No steps recorded for this run.</div>`;
 
     box.innerHTML = `
       <div class="trace-meta-bar">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <strong style="font-size:14px;">Execution Trace</strong>
-          <span class="mono muted" style="font-size:11.5px;">${escapeHtml(run.thread_id)}</span>
+          <strong style="font-size:14px;">Run Steps</strong>
+          <span class="mono muted" style="font-size:11.5px;">${escapeHtml(shortId(run.thread_id))}</span>
         </div>
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
           ${intentBadge(run.intent)}
@@ -707,11 +725,11 @@
         </div>
       </div>
       ${run.assistant_message ? `<div class="trace-message-box">${escapeHtml(run.assistant_message)}</div>` : ""}
-      <div class="section-label" style="margin-top:0;">Node Timeline (${trace.length})</div>
+      <div class="section-label" style="margin-top:0;">Steps (${trace.length})</div>
       ${traceHtml}
       ${run.pending_interrupt
-        ? `<details style="margin-top:14px;">
-            <summary>Pending Interrupt Payload</summary>
+        ? `<details style="margin-top:16px;">
+            <summary>Approval payload</summary>
             <div class="details-body">
               <pre class="json-view">${escapeHtml(JSON.stringify(run.pending_interrupt, null, 2))}</pre>
             </div>
@@ -744,98 +762,311 @@
       state.selectedRunDetail = await apiFetch(`/api/runs/${encodeURIComponent(threadId)}`);
       renderTraceInspector();
     } catch (err) {
-      el("traceInspector").innerHTML = `<div class="empty-inline">Failed to load trace: ${escapeHtml(err.message)}</div>`;
+      el("traceInspector").innerHTML = `<div class="empty-inline">Failed to load steps: ${escapeHtml(err.message)}</div>`;
     }
   }
 
   // ---------------------------------------------------------------------------
-  // Models & Schedule View
+  // Agents View (Master-Detail Inspector)
   // ---------------------------------------------------------------------------
 
-  async function loadModelsAndScheduler() {
+  function renderAgentsMasterList() {
+    const list = el("agentsMasterList");
+    if (!state.agents.length) {
+      list.innerHTML = `<div class="empty-inline">No agents registered.</div>`;
+      return;
+    }
+
+    list.innerHTML = state.agents
+      .map((agent) => {
+        const selected = agent.id === state.selectedAgentId ? "selected" : "";
+        const hasOverride =
+          agent.model_roles.some((r) => r.overridden) ||
+          agent.prompts.some((p) => p.overridden);
+        const primaryModel = agent.model_roles[0] ? agent.model_roles[0].model : "—";
+        const toolCount = agent.tools.length;
+        return `
+          <button type="button" class="master-item ${selected}" data-select-agent="${escapeHtml(agent.id)}">
+            <div class="master-item-top">
+              <span class="master-item-title">${escapeHtml(agent.name)}</span>
+              ${hasOverride ? `<span class="badge badge-amber">Custom</span>` : ""}
+            </div>
+            <div class="master-item-desc">${escapeHtml(agent.description)}</div>
+            <div class="master-item-meta">
+              <span class="mono">${escapeHtml(primaryModel)}</span>
+              <span>·</span>
+              <span>${toolCount} ${toolCount === 1 ? "tool" : "tools"}</span>
+            </div>
+          </button>`;
+      })
+      .join("");
+  }
+
+  function renderAgentInspector() {
+    const box = el("agentInspector");
+    const agent = state.agents.find((a) => a.id === state.selectedAgentId);
+    if (!agent) {
+      box.innerHTML = `<div class="empty-inline">Select an agent to edit its configuration.</div>`;
+      return;
+    }
+
+    const aid = escapeHtml(agent.id);
+    const hasOverride =
+      agent.model_roles.some((r) => r.overridden) ||
+      agent.prompts.some((p) => p.overridden);
+
+    const modelsHtml = agent.model_roles
+      .map((cfg) => {
+        const roleId = `role-${agent.id}-${cfg.role}`.replace(/[^a-zA-Z0-9_-]/g, "");
+        const opts = state.supportedProviders
+          .map(
+            (p) =>
+              `<option value="${escapeHtml(p)}"${p === cfg.provider ? " selected" : ""}>${escapeHtml(p)}</option>`
+          )
+          .join("");
+        return `
+          <div class="model-role-card" data-agent-model-row data-role="${escapeHtml(cfg.role)}" data-max-tokens="${escapeHtml(cfg.max_tokens ?? "")}">
+            <div class="model-role-head">
+              <strong class="mono" style="font-size:12.5px;">${escapeHtml(cfg.role)}</strong>
+              ${cfg.overridden ? `<span class="badge badge-amber">Custom</span>` : ""}
+            </div>
+            <div class="model-role-grid">
+              <div class="field">
+                <label class="field-label" for="${roleId}-provider">Provider</label>
+                <select id="${roleId}-provider" class="agent-model-provider">${opts}</select>
+              </div>
+              <div class="field">
+                <label class="field-label" for="${roleId}-model">Model</label>
+                <input id="${roleId}-model" type="text" class="agent-model-name mono" value="${escapeHtml(cfg.model)}" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="${roleId}-temp">Temperature</label>
+                <input id="${roleId}-temp" type="number" class="agent-model-temp mono" step="0.05" min="0" max="2" value="${escapeHtml(cfg.temperature ?? 0)}" />
+              </div>
+            </div>
+          </div>`;
+      })
+      .join("");
+
+    const toolsHtml = agent.tools.length
+      ? `<div class="tool-list">
+          ${agent.tools
+            .map(
+              (t) => `
+            <div class="tool-row">
+              <div class="tool-row-head">
+                <code class="tool-name">${escapeHtml(t.name)}</code>
+                <span class="badge badge-muted">Read-only</span>
+              </div>
+              <p class="tool-desc">${escapeHtml(t.description || "No description provided.")}</p>
+            </div>`
+            )
+            .join("")}
+        </div>`
+      : `<p class="muted" style="margin:0;font-size:13px;">No external tools bound. This agent handles routing or structured steps directly.</p>`;
+
+    const promptsHtml = agent.prompts
+      .map((p) => {
+        const pid = `prompt-${agent.id}-${p.key}`.replace(/[^a-zA-Z0-9_-]/g, "");
+        return `
+          <div class="field">
+            <label class="field-label" for="${pid}">
+              <span class="mono">${escapeHtml(p.key)}</span>
+              ${p.overridden ? `<span class="badge badge-amber" style="margin-left:6px;">Edited</span>` : ""}
+            </label>
+            <textarea id="${pid}" class="prompt-editor auto-textarea" data-agent-prompt="${escapeHtml(p.key)}">${escapeHtml(p.content)}</textarea>
+          </div>`;
+      })
+      .join("");
+
+    box.innerHTML = `
+      <div class="inspector-card" data-agent-card="${aid}">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">
+              ${escapeHtml(agent.name)}
+              ${agent.hitl_gated ? `<span class="badge badge-amber" style="margin-left:6px;">Needs approval</span>` : ""}
+            </h2>
+            <p class="panel-desc">${escapeHtml(agent.description)}</p>
+          </div>
+          <div class="inspector-actions">
+            ${hasOverride ? `<button type="button" class="btn btn-danger btn-sm" data-reset-agent="${aid}">Reset</button>` : ""}
+            <button type="button" class="btn btn-primary btn-sm" data-save-agent="${aid}">Save changes</button>
+          </div>
+        </div>
+        <div class="panel-body inspector-body">
+          <section class="inspector-section">
+            <h3 class="inspector-section-title">Model</h3>
+            <div class="model-roles-stack">${modelsHtml}</div>
+          </section>
+
+          <section class="inspector-section">
+            <h3 class="inspector-section-title">Tools</h3>
+            ${toolsHtml}
+          </section>
+
+          <section class="inspector-section">
+            <h3 class="inspector-section-title">Instructions</h3>
+            <div class="form-stack">${promptsHtml}</div>
+          </section>
+        </div>
+      </div>`;
+  }
+
+  async function loadAgents() {
     try {
-      const data = await apiFetch("/api/models");
+      const data = await apiFetch("/api/agents");
+      state.supportedProviders = Array.isArray(data.supported_providers)
+        ? data.supported_providers
+        : state.supportedProviders;
+      state.agents = Array.isArray(data.agents) ? data.agents : [];
+      if (
+        !state.selectedAgentId ||
+        !state.agents.some((a) => a.id === state.selectedAgentId)
+      ) {
+        state.selectedAgentId = state.agents[0] ? state.agents[0].id : null;
+      }
+      renderAgentsMasterList();
+      renderAgentInspector();
+    } catch (err) {
+      el("agentsMasterList").innerHTML = `<div class="empty-inline">Failed to load agents.</div>`;
+      toast(`Failed to load agents: ${err.message}`, "error");
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Triggers View (Stacked Cards with Multi-Line Message Textarea)
+  // ---------------------------------------------------------------------------
+
+  async function loadTriggers() {
+    try {
+      const data = await apiFetch("/api/triggers");
       const sched = data.scheduler || {};
+      const badge = el("schedStatusBadge");
+
       if (sched.enabled && sched.running) {
-        setStatusIndicator("sidebarSchedulerStatus", "emerald", `Scheduler: active (${sched.timezone || ""})`);
+        badge.className = "badge badge-emerald";
+        badge.textContent = `Running (${sched.timezone || ""})`;
+        setStatusIndicator("sidebarSchedulerStatus", "emerald", `Scheduler: running`);
       } else if (sched.enabled) {
-        setStatusIndicator("sidebarSchedulerStatus", "amber", "Scheduler: enabled (stopped)");
+        badge.className = "badge badge-amber";
+        badge.textContent = "Enabled (stopped)";
+        setStatusIndicator("sidebarSchedulerStatus", "amber", "Scheduler: stopped");
       } else {
-        setStatusIndicator("sidebarSchedulerStatus", "muted", `Scheduler: disabled`);
+        badge.className = "badge badge-muted";
+        badge.textContent = "Paused";
+        setStatusIndicator("sidebarSchedulerStatus", "muted", "Scheduler: paused");
       }
 
-      const keys = data.api_keys_configured || {};
-      el("apiKeysPanel").innerHTML = Object.entries(keys)
-        .map(([name, configured]) =>
-          configured
-            ? `<span class="badge badge-emerald"><span class="badge-dot" aria-hidden="true"></span>${escapeHtml(name)}: set</span>`
-            : `<span class="badge badge-muted"><span class="badge-dot" aria-hidden="true"></span>${escapeHtml(name)}: unset</span>`
-        )
+      el("trigSchedEnabled").checked = Boolean(sched.enabled);
+      el("trigTimezone").value = sched.timezone || "America/Sao_Paulo";
+
+      const triggers = Array.isArray(data.triggers) ? data.triggers : [];
+      el("triggersCardsList").innerHTML = triggers.length
+        ? triggers
+            .map((t) => {
+              const tid = escapeHtml(t.id);
+              const cronId = `trig-cron-${tid}`;
+              const msgId = `trig-msg-${tid}`;
+              return `
+                <article class="panel trigger-card" data-trigger-card data-trigger-id="${tid}">
+                  <div class="panel-header">
+                    <div class="trigger-card-title-group">
+                      <label class="trigger-toggle">
+                        <input type="checkbox" class="trig-enabled" ${t.enabled ? "checked" : ""} aria-label="Enable ${escapeHtml(t.name)}" />
+                        <span class="trigger-card-name">${escapeHtml(t.name)}</span>
+                      </label>
+                      <button type="button" class="agent-jump-link" data-open-agent="${escapeHtml(t.task)}" title="Open ${escapeHtml(formatIntentLabel(t.task))} agent">
+                        <span class="agent-jump-prefix">Agent:</span>
+                        ${intentBadge(t.task)}
+                        <span class="agent-jump-arrow" aria-hidden="true">↗</span>
+                      </button>
+                    </div>
+                    <div class="trigger-card-meta">
+                      <span class="muted" style="font-size:12px;">Next: ${escapeHtml(t.next_run_time ? fmtTime(t.next_run_time) : "—")}</span>
+                      <button type="button" class="btn btn-sm" data-run-trigger="${escapeHtml(t.task)}" data-run-name="${escapeHtml(t.name)}">Run now</button>
+                    </div>
+                  </div>
+                  <div class="panel-body form-stack">
+                    <div class="field">
+                      <label class="field-label" for="${cronId}">Schedule (5-field cron)</label>
+                      <input type="text" id="${cronId}" class="trig-cron mono" value="${escapeHtml(t.cron || "")}" />
+                      <div class="field-hint trig-cron-preview">${escapeHtml(describeCron(t.cron))}</div>
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="${msgId}">Starting message</label>
+                      <textarea id="${msgId}" class="trig-prompt auto-textarea" rows="3" placeholder="Message sent to the agent when this trigger runs…">${escapeHtml(t.prompt || "")}</textarea>
+                    </div>
+                  </div>
+                </article>`;
+            })
+            .join("")
+        : `<div class="empty-inline">No scheduled triggers configured.</div>`;
+
+      // Wire live plain-English cron previews
+      el("triggersCardsList").querySelectorAll("[data-trigger-card]").forEach((card) => {
+        const input = card.querySelector(".trig-cron");
+        const preview = card.querySelector(".trig-cron-preview");
+        input.addEventListener("input", () => {
+          preview.textContent = describeCron(input.value);
+        });
+      });
+
+      el("trigWebhookSecret").value = "";
+      el("trigWebhookSecret").placeholder = data.webhook_secret_configured
+        ? "Saved — leave blank to keep current secret"
+        : "Leave blank to allow requests without a token";
+      el("webhookSecretHint").textContent = data.webhook_secret_configured
+        ? "Secret is set. Include X-Webhook-Token header in requests."
+        : "No secret set. Any POST request to these URLs will start the agent.";
+
+      const webhooks = Array.isArray(data.webhooks) ? data.webhooks : [];
+      el("webhooksList").innerHTML = webhooks
+        .map((w) => {
+          const fullUrl = `${window.location.origin}${w.path}`;
+          const curlExample = data.webhook_secret_configured
+            ? `curl -X POST "${fullUrl}" \\\n  -H "Content-Type: application/json" \\\n  -H "X-Webhook-Token: YOUR_SECRET" \\\n  -d '{"message": "Optional custom message"}'`
+            : `curl -X POST "${fullUrl}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"message": "Optional custom message"}'`;
+          return `
+            <div class="webhook-card">
+              <div class="webhook-row-main">
+                <div>
+                  <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">
+                    <span class="badge badge-muted mono">${escapeHtml(w.method)}</span>
+                    <button type="button" class="agent-jump-link" data-open-agent="${escapeHtml(w.task)}" title="Open ${escapeHtml(formatIntentLabel(w.task))} agent">
+                      <span class="agent-jump-prefix">Agent:</span>
+                      ${intentBadge(w.task)}
+                      <span class="agent-jump-arrow" aria-hidden="true">↗</span>
+                    </button>
+                  </div>
+                  <div class="webhook-url">${escapeHtml(fullUrl)}</div>
+                </div>
+                <button type="button" class="btn btn-sm" data-copy-text="${escapeHtml(fullUrl)}">Copy URL</button>
+              </div>
+              <details class="webhook-example">
+                <summary>Example request (curl)</summary>
+                <div class="details-body">
+                  <pre class="json-view">${escapeHtml(curlExample)}</pre>
+                </div>
+              </details>
+            </div>`;
+        })
         .join("");
-
-      const providers = Array.isArray(data.supported_providers)
-        ? data.supported_providers
-        : ["openrouter", "gemini", "anthropic", "openai", "ollama"];
-      const overridden = new Set(Array.isArray(data.overridden_roles) ? data.overridden_roles : []);
-      const roles = Object.entries(data.models || {});
-      el("modelsTableWrap").innerHTML = roles.length
-        ? `<table>
-            <thead><tr><th>Role</th><th>Provider</th><th>Model</th><th>Temp</th><th>Max Tokens</th></tr></thead>
-            <tbody>
-              ${roles.map(([role, cfg]) => {
-                const isOverridden = overridden.has(role);
-                const opts = providers
-                  .map((p) => `<option value="${escapeHtml(p)}"${p === cfg.provider ? " selected" : ""}>${escapeHtml(p)}</option>`)
-                  .join("");
-                return `
-                  <tr data-model-row data-role="${escapeHtml(role)}">
-                    <td class="mono">
-                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                        <strong>${escapeHtml(role)}</strong>
-                        ${isOverridden ? `<span class="badge badge-amber">overridden</span>` : ""}
-                      </div>
-                    </td>
-                    <td style="width:135px;">
-                      <select class="model-provider">${opts}</select>
-                    </td>
-                    <td style="min-width:210px;">
-                      <input type="text" class="model-name mono" value="${escapeHtml(cfg.model)}" />
-                    </td>
-                    <td style="width:86px;">
-                      <input type="number" class="model-temp mono" step="0.05" min="0" max="2" value="${escapeHtml(cfg.temperature ?? 0)}" />
-                    </td>
-                    <td style="width:104px;">
-                      <input type="number" class="model-max-tokens mono" step="1" min="1" placeholder="default" value="${escapeHtml(cfg.max_tokens ?? "")}" />
-                    </td>
-                  </tr>`;
-              }).join("")}
-            </tbody>
-          </table>`
-        : `<div class="empty-inline">No model roles configured.</div>`;
-
-      const jobs = Array.isArray(sched.jobs) ? sched.jobs : [];
-      el("schedulerTableWrap").innerHTML = jobs.length
-        ? `<table>
-            <thead><tr><th>Job ID</th><th>Task</th><th>Schedule</th><th>Next Run</th></tr></thead>
-            <tbody>
-              ${jobs.map((j) => `
-                <tr>
-                  <td class="mono">${escapeHtml(j.id)}</td>
-                  <td>${intentBadge(j.task)}</td>
-                  <td>${escapeHtml(j.schedule || "")}</td>
-                  <td class="mono muted">${escapeHtml(j.next_run_time ? fmtTime(j.next_run_time) : "—")}</td>
-                </tr>`).join("")}
-            </tbody>
-          </table>`
-        : `<div class="empty-inline">No scheduled jobs.</div>`;
     } catch (err) {
-      toast(`Failed to load models: ${err.message}`, "error");
+      toast(`Failed to load triggers: ${err.message}`, "error");
     }
   }
 
   // ---------------------------------------------------------------------------
-  // Settings View (Write-only Telegram & Scheduler)
+  // Settings View
   // ---------------------------------------------------------------------------
+
+  function setProviderBadge(badgeId, configured) {
+    const node = el(badgeId);
+    if (!node) return;
+    node.className = configured ? "badge badge-emerald" : "badge badge-muted";
+    node.textContent = configured ? "Configured" : "Not set";
+  }
 
   async function loadSettings() {
     try {
@@ -845,11 +1076,11 @@
 
       if (tg.enabled && tg.running) {
         badge.className = "badge badge-emerald";
-        badge.innerHTML = `<span class="badge-dot" aria-hidden="true"></span><span>Running (${tg.allowed_user_count || 0} allowed)</span>`;
-        setStatusIndicator("sidebarTelegramStatus", "emerald", `Telegram: running (${tg.allowed_user_count || 0})`);
+        badge.innerHTML = `<span class="badge-dot" aria-hidden="true"></span><span>Running (${tg.allowed_user_count || 0})</span>`;
+        setStatusIndicator("sidebarTelegramStatus", "emerald", `Telegram: running`);
       } else if (tg.enabled && !tg.configured) {
         badge.className = "badge badge-amber";
-        badge.innerHTML = `<span class="badge-dot" aria-hidden="true"></span><span>Missing token/IDs</span>`;
+        badge.innerHTML = `<span class="badge-dot" aria-hidden="true"></span><span>Needs setup</span>`;
         setStatusIndicator("sidebarTelegramStatus", "amber", "Telegram: needs setup");
       } else if (tg.enabled) {
         badge.className = "badge badge-amber";
@@ -872,44 +1103,51 @@
       el("setTgEnabled").checked = Boolean(data.telegram_enabled);
       el("setTgToken").value = "";
       el("setTgToken").placeholder = data.telegram_bot_token_configured
-        ? "Saved — leave blank to keep existing token"
+        ? "Saved — leave blank to keep current token"
         : "Paste token from @BotFather";
       el("tgTokenHint").textContent = data.telegram_bot_token_configured
-        ? "Status: token is configured (hidden for security)."
-        : "Status: no token configured yet.";
+        ? "Token is saved (hidden for security)."
+        : "No token configured yet.";
       el("setTgAllowed").value = data.telegram_allowed_user_ids || "";
-      el("setSchedEnabled").checked = Boolean(data.scheduler_enabled);
-      el("setTimezone").value = data.timezone || "America/Sao_Paulo";
 
       const providerFields = [
-        ["setOpenrouterKey", "hintOpenrouterKey", data.openrouter_api_key_configured, "sk-or-..."],
-        ["setOpenaiKey", "hintOpenaiKey", data.openai_api_key_configured, "sk-..."],
-        ["setGoogleKey", "hintGoogleKey", data.google_api_key_configured, "AIza..."],
-        ["setAnthropicKey", "hintAnthropicKey", data.anthropic_api_key_configured, "sk-ant-..."],
+        ["setOpenrouterKey", "badgeOpenrouterKey", data.openrouter_api_key_configured, "sk-or-..."],
+        ["setOpenaiKey", "badgeOpenaiKey", data.openai_api_key_configured, "sk-..."],
+        ["setGoogleKey", "badgeGoogleKey", data.google_api_key_configured, "AIza..."],
+        ["setAnthropicKey", "badgeAnthropicKey", data.anthropic_api_key_configured, "sk-ant-..."],
       ];
-      providerFields.forEach(([inputId, hintId, isSet, defaultPlaceholder]) => {
+      providerFields.forEach(([inputId, badgeId, isSet, placeholder]) => {
         el(inputId).value = "";
-        el(inputId).placeholder = isSet
-          ? "Saved — leave blank to keep existing key"
-          : defaultPlaceholder;
-        el(hintId).textContent = isSet
-          ? "Status: configured (hidden for security)."
-          : "Status: not configured.";
+        el(inputId).placeholder = isSet ? "Saved — leave blank to keep current key" : placeholder;
+        setProviderBadge(badgeId, isSet);
       });
-      el("setOllamaUrl").value = data.ollama_base_url || "http://localhost:11434";
+
+      const ollamaUrl = data.ollama_base_url || "http://localhost:11434";
+      el("setOllamaUrl").value = ollamaUrl;
+      const ollamaBadge = el("badgeOllamaUrl");
+      if (ollamaBadge) {
+        try {
+          ollamaBadge.textContent = new URL(ollamaUrl).host;
+        } catch {
+          ollamaBadge.textContent = ollamaUrl;
+        }
+      }
     } catch (err) {
       toast(`Failed to load settings: ${err.message}`, "error");
     }
   }
 
   // ---------------------------------------------------------------------------
-  // Quick Triggers
+  // Confirmed Manual Trigger Run
   // ---------------------------------------------------------------------------
 
-  async function triggerTask(task, btn, defaultLabel) {
-    const labelSpan = btn ? btn.querySelector(".trigger-label") : null;
-    if (btn) btn.disabled = true;
-    if (labelSpan) labelSpan.textContent = "Running…";
+  async function runTriggerConfirmed(task, label) {
+    const ok = await confirmAction({
+      title: `Run "${label}"?`,
+      message: "This will start the agent once right now using its current message. Any external write still pauses for your approval.",
+      confirmLabel: "Run now",
+    });
+    if (!ok) return;
 
     try {
       const result = await apiFetch(`/api/trigger/${encodeURIComponent(task)}`, {
@@ -918,17 +1156,14 @@
       const isPaused = result.status === "waiting_approval";
       toast(
         isPaused
-          ? `Triggered ${task} — waiting for your approval.`
-          : `Triggered ${task} (${result.status}).`,
+          ? `Ran ${label} — waiting for your approval.`
+          : `Ran ${label} (${formatStatusLabel(result.status)}).`,
         "success"
       );
       await Promise.all([loadRuns(false), selectRun(result.thread_id, false)]);
       navigateTo(isPaused ? "approvals" : "runs");
     } catch (err) {
-      toast(`Trigger ${task} failed: ${err.message}`, "error");
-    } finally {
-      if (btn) btn.disabled = false;
-      if (labelSpan) labelSpan.textContent = defaultLabel;
+      toast(`Run failed: ${err.message}`, "error");
     }
   }
 
@@ -937,7 +1172,6 @@
   // ---------------------------------------------------------------------------
 
   function bindEvents() {
-    // Theme controls
     document.querySelectorAll("[data-theme-toggle]").forEach((btn) => {
       btn.addEventListener("click", toggleQuickTheme);
     });
@@ -945,10 +1179,8 @@
       btn.addEventListener("click", () => setThemeChoice(btn.dataset.themeChoice));
     });
 
-    // Mobile drawer
     el("btnMobileMenu").addEventListener("click", () => {
-      const isOpen = el("sidebar").classList.contains("open");
-      setSidebarOpen(!isOpen);
+      setSidebarOpen(!el("sidebar").classList.contains("open"));
     });
     el("btnCloseSidebar").addEventListener("click", () => setSidebarOpen(false));
     el("sidebarBackdrop").addEventListener("click", () => setSidebarOpen(false));
@@ -958,7 +1190,6 @@
       }
     });
 
-    // Nav links
     document.querySelectorAll("[data-nav]").forEach((link) => {
       link.addEventListener("click", (e) => {
         e.preventDefault();
@@ -966,30 +1197,20 @@
       });
     });
 
-    // Quick triggers
-    el("btnTriggerEmail").addEventListener("click", (e) =>
-      triggerTask("email_jobs", e.currentTarget, "Check Emails & Jobs")
-    );
-    el("btnTriggerJira").addEventListener("click", (e) =>
-      triggerTask("jira_hours", e.currentTarget, "Fill Jira Hours")
-    );
-
-    // Chat form
-    el("chatForm").addEventListener("submit", (e) => {
+    // Chat form with IME-safe Enter-to-submit
+    const chatForm = el("chatForm");
+    const chatInput = el("chatInput");
+    chatForm.addEventListener("submit", (e) => {
       e.preventDefault();
-      const input = el("chatInput");
-      const val = input.value;
-      input.value = "";
+      const val = chatInput.value;
+      chatInput.value = "";
       handleSendChat(val);
     });
-    el("chatInput").addEventListener("keydown", (e) => {
+    chatInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
-        const val = el("chatInput").value;
-        if (val.trim()) {
-          el("chatInput").value = "";
-          handleSendChat(val);
-        }
+        if (e.isComposing || e.keyCode === 229) return;
+        if (chatInput.value.trim()) chatForm.requestSubmit();
       }
     });
     el("btnNewThread").addEventListener("click", () => {
@@ -999,13 +1220,12 @@
       toast("Started a new chat thread.");
     });
 
-    // Refresh buttons
     el("btnRefreshApprovals").addEventListener("click", () => loadRuns(true));
     el("btnRefreshRuns").addEventListener("click", () => loadRuns(true));
-    el("btnRefreshModels").addEventListener("click", () => loadModelsAndScheduler());
+    el("btnRefreshAgents").addEventListener("click", loadAgents);
+    el("btnRefreshTriggers").addEventListener("click", loadTriggers);
     el("btnReloadSettings").addEventListener("click", loadSettings);
 
-    // Run filter pills
     document.querySelectorAll("[data-run-filter]").forEach((pill) => {
       pill.addEventListener("click", () => {
         state.runFilter = pill.dataset.runFilter;
@@ -1016,7 +1236,6 @@
       });
     });
 
-    // Settings form (write-only Telegram & LLM provider secret handling)
     el("settingsForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const btn = el("btnSaveSettings");
@@ -1025,18 +1244,15 @@
         const payload = {
           telegram_enabled: el("setTgEnabled").checked,
           telegram_allowed_user_ids: el("setTgAllowed").value.trim(),
-          scheduler_enabled: el("setSchedEnabled").checked,
-          timezone: el("setTimezone").value.trim() || "America/Sao_Paulo",
           ollama_base_url: el("setOllamaUrl").value.trim() || "http://localhost:11434",
         };
-        const secretInputs = [
+        [
           ["setTgToken", "telegram_bot_token"],
           ["setOpenrouterKey", "openrouter_api_key"],
           ["setOpenaiKey", "openai_api_key"],
           ["setGoogleKey", "google_api_key"],
           ["setAnthropicKey", "anthropic_api_key"],
-        ];
-        secretInputs.forEach(([inputId, key]) => {
+        ].forEach(([inputId, key]) => {
           const val = el(inputId).value.trim();
           if (val) payload[key] = val;
         });
@@ -1045,8 +1261,8 @@
           method: "PUT",
           body: JSON.stringify(payload),
         });
-        toast("Settings saved & applied.", "success");
-        await Promise.all([loadSettings(), loadModelsAndScheduler()]);
+        toast("Settings saved.", "success");
+        await Promise.all([loadSettings(), loadAgents()]);
       } catch (err) {
         toast(`Failed to save settings: ${err.message}`, "error");
       } finally {
@@ -1054,48 +1270,57 @@
       }
     });
 
-    el("btnSaveModels").addEventListener("click", async () => {
-      const btn = el("btnSaveModels");
+    el("triggersForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = el("btnSaveTriggers");
       btn.disabled = true;
       try {
-        const models = {};
-        document.querySelectorAll("tr[data-model-row]").forEach((tr) => {
-          const role = tr.dataset.role;
-          const maxRaw = tr.querySelector(".model-max-tokens").value.trim();
-          models[role] = {
-            provider: tr.querySelector(".model-provider").value.trim(),
-            model: tr.querySelector(".model-name").value.trim(),
-            temperature: parseFloat(tr.querySelector(".model-temp").value) || 0,
-            max_tokens: maxRaw ? parseInt(maxRaw, 10) : null,
-          };
-        });
-        await apiFetch("/api/models", {
+        const triggers = Array.from(document.querySelectorAll("[data-trigger-card]")).map(
+          (card) => ({
+            id: card.dataset.triggerId,
+            enabled: card.querySelector(".trig-enabled").checked,
+            cron: card.querySelector(".trig-cron").value.trim(),
+            prompt: card.querySelector(".trig-prompt").value.trim(),
+          })
+        );
+        const payload = {
+          scheduler_enabled: el("trigSchedEnabled").checked,
+          timezone: el("trigTimezone").value.trim() || "America/Sao_Paulo",
+          triggers,
+        };
+        const secretVal = el("trigWebhookSecret").value.trim();
+        if (secretVal) payload.webhook_secret = secretVal;
+
+        await apiFetch("/api/triggers", {
           method: "PUT",
-          body: JSON.stringify({ models }),
+          body: JSON.stringify(payload),
         });
-        toast("Model routing saved.", "success");
-        await loadModelsAndScheduler();
+        toast("Triggers saved.", "success");
+        await loadTriggers();
       } catch (err) {
-        toast(`Failed to save model routing: ${err.message}`, "error");
+        toast(`Failed to save triggers: ${err.message}`, "error");
       } finally {
         btn.disabled = false;
       }
     });
 
-    el("btnResetModels").addEventListener("click", async () => {
-      if (!window.confirm("Reset all role model overrides back to config/models.yaml?")) {
-        return;
-      }
-      const btn = el("btnResetModels");
-      btn.disabled = true;
+    el("btnClearWebhookSecret").addEventListener("click", async () => {
+      const ok = await confirmAction({
+        title: "Clear webhook secret?",
+        message: "Anyone with the webhook URL will be able to trigger this agent until you set a new secret.",
+        confirmLabel: "Clear secret",
+        danger: true,
+      });
+      if (!ok) return;
       try {
-        await apiFetch("/api/models/reset", { method: "POST" });
-        toast("Model routing reset to config/models.yaml.", "success");
-        await loadModelsAndScheduler();
+        await apiFetch("/api/triggers", {
+          method: "PUT",
+          body: JSON.stringify({ clear_webhook_secret: true }),
+        });
+        toast("Webhook secret cleared.", "success");
+        await loadTriggers();
       } catch (err) {
-        toast(`Failed to reset model routing: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
+        toast(`Failed to clear webhook secret: ${err.message}`, "error");
       }
     });
 
@@ -1114,42 +1339,113 @@
 
     document.body.addEventListener("click", async (e) => {
       const clearBtn = e.target.closest("[data-clear-secret]");
-      if (!clearBtn) return;
-      const secretKey = clearBtn.dataset.clearSecret;
-      try {
-        await apiFetch("/api/settings", {
-          method: "PUT",
-          body: JSON.stringify({ [`clear_${secretKey}`]: true }),
-        });
-        toast(`${secretKey} cleared.`, "success");
-        await Promise.all([loadSettings(), loadModelsAndScheduler()]);
-      } catch (err) {
-        toast(`Failed to clear ${secretKey}: ${err.message}`, "error");
+      if (clearBtn) {
+        const secretKey = clearBtn.dataset.clearSecret;
+        try {
+          await apiFetch("/api/settings", {
+            method: "PUT",
+            body: JSON.stringify({ [`clear_${secretKey}`]: true }),
+          });
+          toast("API key cleared.", "success");
+          await Promise.all([loadSettings(), loadAgents()]);
+        } catch (err) {
+          toast(`Failed to clear key: ${err.message}`, "error");
+        }
+        return;
       }
-    });
 
-    // Delegated clicks for dynamically rendered elements
-    document.body.addEventListener("click", (e) => {
-      const promptCard = e.target.closest("[data-prompt]");
-      if (promptCard) {
-        const input = el("chatInput");
-        input.value = promptCard.dataset.prompt;
-        input.focus();
+      const selectAgentBtn = e.target.closest("[data-select-agent]");
+      if (selectAgentBtn) {
+        state.selectedAgentId = selectAgentBtn.dataset.selectAgent;
+        renderAgentsMasterList();
+        renderAgentInspector();
+        return;
+      }
+
+      const openAgentBtn = e.target.closest("[data-open-agent]");
+      if (openAgentBtn) {
+        state.selectedAgentId = openAgentBtn.dataset.openAgent;
+        renderAgentsMasterList();
+        renderAgentInspector();
+        navigateTo("agents");
+        return;
+      }
+
+      const saveAgentBtn = e.target.closest("[data-save-agent]");
+      if (saveAgentBtn) {
+        const agentId = saveAgentBtn.dataset.saveAgent;
+        const card = saveAgentBtn.closest("[data-agent-card]");
+        saveAgentBtn.disabled = true;
+        try {
+          const models = {};
+          card.querySelectorAll("[data-agent-model-row]").forEach((row) => {
+            const role = row.dataset.role;
+            const maxRaw = (row.dataset.maxTokens || "").trim();
+            models[role] = {
+              provider: row.querySelector(".agent-model-provider").value.trim(),
+              model: row.querySelector(".agent-model-name").value.trim(),
+              temperature: parseFloat(row.querySelector(".agent-model-temp").value) || 0,
+              max_tokens: maxRaw ? parseInt(maxRaw, 10) : null,
+            };
+          });
+          const prompts = {};
+          card.querySelectorAll("[data-agent-prompt]").forEach((ta) => {
+            prompts[ta.dataset.agentPrompt] = ta.value;
+          });
+          await apiFetch(`/api/agents/${encodeURIComponent(agentId)}`, {
+            method: "PUT",
+            body: JSON.stringify({ models, prompts }),
+          });
+          toast("Agent saved.", "success");
+          await loadAgents();
+        } catch (err) {
+          toast(`Failed to save agent: ${err.message}`, "error");
+        } finally {
+          saveAgentBtn.disabled = false;
+        }
+        return;
+      }
+
+      const resetAgentBtn = e.target.closest("[data-reset-agent]");
+      if (resetAgentBtn) {
+        const agentId = resetAgentBtn.dataset.resetAgent;
+        const ok = await confirmAction({
+          title: "Reset agent to defaults?",
+          message: "Your custom model settings and edited instructions for this agent will be reverted.",
+          confirmLabel: "Reset",
+          danger: true,
+        });
+        if (!ok) return;
+        try {
+          await apiFetch(`/api/agents/${encodeURIComponent(agentId)}/reset`, { method: "POST" });
+          toast("Agent reset to defaults.", "success");
+          await loadAgents();
+        } catch (err) {
+          toast(`Failed to reset agent: ${err.message}`, "error");
+        }
+        return;
+      }
+
+      const runTrigBtn = e.target.closest("[data-run-trigger]");
+      if (runTrigBtn) {
+        runTriggerConfirmed(runTrigBtn.dataset.runTrigger, runTrigBtn.dataset.runName);
+        return;
+      }
+
+      const copyBtn = e.target.closest("[data-copy-text]");
+      if (copyBtn) {
+        try {
+          await navigator.clipboard.writeText(copyBtn.dataset.copyText);
+          toast("Copied URL.", "success");
+        } catch {
+          toast("Could not copy URL.", "error");
+        }
         return;
       }
 
       const goApprovals = e.target.closest("[data-go-approvals]");
       if (goApprovals) {
         navigateTo("approvals");
-        return;
-      }
-
-      const quickTrigger = e.target.closest("[data-quick-trigger]");
-      if (quickTrigger) {
-        const task = quickTrigger.dataset.quickTrigger;
-        const sidebarBtn = task === "email_jobs" ? el("btnTriggerEmail") : el("btnTriggerJira");
-        const label = task === "email_jobs" ? "Check Emails & Jobs" : "Fill Jira Hours";
-        triggerTask(task, sidebarBtn, label);
         return;
       }
 
@@ -1177,17 +1473,12 @@
         const items = Array.from(card.querySelectorAll("[data-ej-item]")).map((node) => {
           const approved = node.querySelector(".ej-approved").checked;
           const text = node.querySelector(".ej-text").value;
-          const kind = node.dataset.itemKind;
           const item = { id: node.dataset.itemId, approved };
-          if (kind === "email_reply") {
-            item.body = text;
-          } else {
-            item.cover_note = text;
-          }
+          if (node.dataset.itemKind === "email_reply") item.body = text;
+          else item.cover_note = text;
           return item;
         });
-        const anyApproved = items.some((i) => i.approved);
-        resumeRun(ejBtn.dataset.submitEj, { approved: anyApproved, items }, ejBtn);
+        resumeRun(ejBtn.dataset.submitEj, { approved: items.some((i) => i.approved), items }, ejBtn);
         return;
       }
 
@@ -1204,20 +1495,19 @@
             comment: tr.querySelector(".jira-comment").value.trim(),
             date: tr.dataset.entryDate || defaultDate,
           }));
-        if (entries.length === 0) {
-          resumeRun(jiraBtn.dataset.submitJira, { approved: false }, jiraBtn);
-          return;
-        }
-        resumeRun(jiraBtn.dataset.submitJira, { approved: true, entries }, jiraBtn);
+        resumeRun(
+          jiraBtn.dataset.submitJira,
+          entries.length ? { approved: true, entries } : { approved: false },
+          jiraBtn
+        );
         return;
       }
 
       const genBtn = e.target.closest("[data-submit-generic]");
       if (genBtn) {
         const card = genBtn.closest("[data-generic-card]");
-        const raw = card.querySelector(".generic-decision").value;
         try {
-          const parsed = JSON.parse(raw);
+          const parsed = JSON.parse(card.querySelector(".generic-decision").value);
           resumeRun(genBtn.dataset.submitGeneric, parsed, genBtn);
         } catch (err) {
           toast(`Invalid JSON decision: ${err.message}`, "error");
@@ -1233,5 +1523,5 @@
   syncThemeUI();
   bindEvents();
   navigateTo(getViewFromHash(), false);
-  Promise.all([loadModelsAndScheduler(), loadRuns(false), loadSettings()]);
+  Promise.all([loadAgents(), loadTriggers(), loadRuns(false), loadSettings()]);
 })();

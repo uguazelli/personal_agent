@@ -120,6 +120,12 @@ class AgentRunner:
             checkpointer=checkpointer,
             llm_factory=llm_factory,
             settings=self.settings,
+            model_overrides_provider=lambda: self.runtime_config_store.resolve(
+                self.settings
+            ).model_overrides,
+            prompt_overrides_provider=lambda: self.runtime_config_store.resolve(
+                self.settings
+            ).prompt_overrides,
         )
         self._exit_stack = exit_stack
         self._checkpointer = checkpointer
@@ -269,19 +275,25 @@ class AgentRunner:
             forced_intent=None,
         )
 
-    async def trigger_scheduled(self, task: ScheduledTask) -> dict[str, Any]:
+    async def trigger_scheduled(
+        self,
+        task: ScheduledTask,
+        *,
+        prompt: str | None = None,
+    ) -> dict[str, Any]:
         """Launch a scheduled workflow bypassing LLM intent classification."""
         if task not in ("email_jobs", "jira_hours"):
             raise ValueError(
                 f"Unsupported scheduled task '{task}'. Expected 'email_jobs' or 'jira_hours'."
             )
-        prompt = (
+        default_prompt = (
             "Scheduled run: triage unread emails and review matching jobs."
             if task == "email_jobs"
             else "Scheduled run: propose daily Jira worklogs."
         )
+        effective_prompt = (prompt or "").strip() or default_prompt
         return await self._start_run_internal(
-            message=prompt,
+            message=effective_prompt,
             thread_id=None,
             source="scheduler",
             forced_intent=task,

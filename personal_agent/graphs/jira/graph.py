@@ -34,6 +34,8 @@ def build_jira_graph(
     llm_factory: Callable[[str], BaseChatModel] | None = None,
     settings: Settings | None = None,
     checkpointer: Any | None = None,
+    model_overrides_provider: Callable[[], dict[str, Any]] | None = None,
+    prompt_overrides_provider: Callable[[], dict[str, str]] | None = None,
 ):
     """Build and compile the Jira Daily Worklog subgraph."""
     active_settings = settings or get_settings()
@@ -42,6 +44,8 @@ def build_jira_graph(
         jira_client=jira_client,
         resolve_llm=resolve_llm,
         settings=active_settings,
+        model_overrides_provider=model_overrides_provider,
+        prompt_overrides_provider=prompt_overrides_provider,
     )
 
     builder = StateGraph(JiraState)

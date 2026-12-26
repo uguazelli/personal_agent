@@ -2,16 +2,24 @@
 
 from __future__ import annotations
 
+import hmac
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from personal_agent.agents_registry import (
+    AGENT_SPECS,
+    AGENT_SPECS_BY_ID,
+    DEFAULT_PROMPTS,
+    describe_tools,
+    resolve_prompt,
+)
 from personal_agent.config.models import (
     SUPPORTED_PROVIDERS,
     RoleModelConfig,
@@ -20,7 +28,7 @@ from personal_agent.config.models import (
 from personal_agent.config.runtime import RuntimeConfigStore
 from personal_agent.config.settings import Settings, get_settings
 from personal_agent.runner import AgentRunner
-from personal_agent.scheduler import AgentScheduler
+from personal_agent.scheduler import JOB_SPECS, AgentScheduler, validate_cron_expression
 from personal_agent.telegram_bot import TelegramBotService
 
 logger = logging.getLogger(__name__)
@@ -80,6 +88,23 @@ class ModelsUpdateRequest(BaseModel):
     )
 
 
+class AgentUpdateRequest(BaseModel):
+    """Payload for updating a single agent's model routing and/or prompts."""
+
+    models: dict[str, dict[str, Any]] | None = None
+    prompts: dict[str, str] | None = None
+
+
+class TriggersUpdateRequest(BaseModel):
+    """Payload for updating scheduler triggers and optional webhook secret."""
+
+    scheduler_enabled: bool | None = None
+    timezone: str | None = None
+    triggers: list[dict[str, Any]] | None = None
+    webhook_secret: str | None = None
+    clear_webhook_secret: bool = False
+
+
 def _redact_secrets(text: str, settings: Settings, extra_secrets: tuple[str, ...] = ()) -> str:
     """Ensure API key / token values never appear in error messages or responses."""
     sanitized = text
@@ -128,6 +153,7 @@ def create_app(
         runner=resolved_runner,
         settings=scheduler_settings,
         on_run_complete=resolved_telegram_bot.notify_run,
+        trigger_overrides=initial_effective.trigger_overrides,
     )
 
     @asynccontextmanager
@@ -326,6 +352,271 @@ def create_app(
         resolved_runtime_store.reset_model_overrides()
         return await get_models()
 
+    def _build_agents_payload() -> dict[str, Any]:
+        eff = resolved_runtime_store.resolve(resolved_settings)
+        base_configs = load_model_configs(resolved_settings.models_config_path)
+        active_configs = load_model_configs(
+            resolved_settings.models_config_path,
+            overrides=eff.model_overrides or None,
+        )
+        email_client = getattr(resolved_runner, "email_client", None)
+        jira_client = getattr(resolved_runner, "jira_client", None)
+        agents_out: list[dict[str, Any]] = []
+        for spec in AGENT_SPECS:
+            roles_out = [
+                {
+                    "role": role,
+                    **active_configs[role].model_dump(),
+                    "default": base_configs[role].model_dump(),
+                    "overridden": role in eff.model_overrides,
+                }
+                for role in spec.model_roles
+                if role in active_configs
+            ]
+            prompts_out = [
+                {
+                    "key": key,
+                    "content": resolve_prompt(key, eff.prompt_overrides),
+                    "default": DEFAULT_PROMPTS[key],
+                    "overridden": key in eff.prompt_overrides,
+                }
+                for key in spec.prompt_keys
+            ]
+            tools_out = (
+                describe_tools(spec, email_client=email_client, jira_client=jira_client)
+                if email_client is not None and jira_client is not None
+                else []
+            )
+            agents_out.append(
+                {
+                    "id": spec.id,
+                    "name": spec.name,
+                    "description": spec.description,
+                    "hitl_gated": spec.hitl_gated,
+                    "model_roles": roles_out,
+                    "prompts": prompts_out,
+                    "tools": tools_out,
+                }
+            )
+        return {
+            "agents": agents_out,
+            "supported_providers": list(SUPPORTED_PROVIDERS),
+            "api_keys_configured": {
+                "openrouter": bool(eff.openrouter_api_key),
+                "google": bool(eff.google_api_key),
+                "anthropic": bool(eff.anthropic_api_key),
+                "openai": bool(eff.openai_api_key),
+            },
+        }
+
+    def _build_triggers_payload() -> dict[str, Any]:
+        eff = resolved_runtime_store.resolve(resolved_settings)
+        sched_status = scheduler.status()
+        webhooks = [
+            {
+                "id": f"webhook_{task}",
+                "task": task,
+                "method": "POST",
+                "path": f"/api/webhooks/{task}",
+                "secret_configured": bool(eff.webhook_secret),
+            }
+            for task in VALID_TASKS
+        ]
+        return {
+            "scheduler": sched_status,
+            "triggers": sched_status["jobs"],
+            "webhooks": webhooks,
+            "webhook_secret_configured": bool(eff.webhook_secret),
+        }
+
+    @api.get("/api/agents")
+    async def list_agents() -> dict[str, Any]:
+        return _build_agents_payload()
+
+    @api.put("/api/agents/{agent_id}")
+    async def update_agent(agent_id: str, payload: AgentUpdateRequest) -> dict[str, Any]:
+        spec = AGENT_SPECS_BY_ID.get(agent_id)
+        if spec is None:
+            raise HTTPException(status_code=404, detail=f"Unknown agent {agent_id!r}.")
+
+        eff = resolved_runtime_store.resolve(resolved_settings)
+        base_configs = load_model_configs(resolved_settings.models_config_path)
+        new_model_overrides = dict(eff.model_overrides)
+        new_prompt_overrides = dict(eff.prompt_overrides)
+
+        if payload.models:
+            for role, raw_cfg in payload.models.items():
+                if role not in spec.model_roles:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Role {role!r} does not belong to agent {agent_id!r}.",
+                    )
+                try:
+                    parsed = RoleModelConfig.model_validate(raw_cfg)
+                except Exception as exc:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Invalid config for role {role!r}: {exc}",
+                    ) from exc
+                provider = parsed.provider.strip().lower()
+                if provider not in SUPPORTED_PROVIDERS:
+                    supported = ", ".join(SUPPORTED_PROVIDERS)
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Unsupported provider {parsed.provider!r} for role {role!r}. "
+                            f"Supported: {supported}."
+                        ),
+                    )
+                normalized = parsed.model_copy(
+                    update={"provider": provider, "model": parsed.model.strip()}
+                )
+                if normalized != base_configs[role]:
+                    new_model_overrides[role] = normalized.model_dump()
+                else:
+                    new_model_overrides.pop(role, None)
+
+        if payload.prompts:
+            for key, raw_prompt in payload.prompts.items():
+                if key not in spec.prompt_keys:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Prompt {key!r} does not belong to agent {agent_id!r}.",
+                    )
+                cleaned = raw_prompt.strip()
+                if not cleaned or cleaned == DEFAULT_PROMPTS[key]:
+                    new_prompt_overrides.pop(key, None)
+                else:
+                    new_prompt_overrides[key] = cleaned
+
+        resolved_runtime_store.update(
+            {
+                "model_overrides": new_model_overrides,
+                "prompt_overrides": new_prompt_overrides,
+            }
+        )
+        return _build_agents_payload()
+
+    @api.post("/api/agents/{agent_id}/reset")
+    async def reset_agent(agent_id: str) -> dict[str, Any]:
+        spec = AGENT_SPECS_BY_ID.get(agent_id)
+        if spec is None:
+            raise HTTPException(status_code=404, detail=f"Unknown agent {agent_id!r}.")
+        eff = resolved_runtime_store.resolve(resolved_settings)
+        new_model_overrides = {
+            k: v for k, v in eff.model_overrides.items() if k not in spec.model_roles
+        }
+        new_prompt_overrides = {
+            k: v for k, v in eff.prompt_overrides.items() if k not in spec.prompt_keys
+        }
+        resolved_runtime_store.update(
+            {
+                "model_overrides": new_model_overrides,
+                "prompt_overrides": new_prompt_overrides,
+            }
+        )
+        return _build_agents_payload()
+
+    @api.get("/api/triggers")
+    async def get_triggers() -> dict[str, Any]:
+        return _build_triggers_payload()
+
+    @api.put("/api/triggers")
+    async def update_triggers(payload: TriggersUpdateRequest) -> dict[str, Any]:
+        eff = resolved_runtime_store.resolve(resolved_settings)
+        valid_job_ids = {spec["id"]: spec for spec in JOB_SPECS}
+        new_overrides = dict(eff.trigger_overrides)
+
+        if payload.triggers is not None:
+            for item in payload.triggers:
+                job_id = str(item.get("id") or "").strip()
+                if job_id not in valid_job_ids:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Unknown trigger id {job_id!r}.",
+                    )
+                default_spec = valid_job_ids[job_id]
+                raw_cron = str(item.get("cron") or default_spec["cron"])
+                try:
+                    cron = validate_cron_expression(raw_cron)
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+                enabled = bool(item.get("enabled", default_spec["enabled"]))
+                raw_prompt = item.get("prompt")
+                prompt = (
+                    raw_prompt.strip()
+                    if isinstance(raw_prompt, str) and raw_prompt.strip()
+                    else default_spec["prompt"]
+                )
+                if (
+                    enabled == default_spec["enabled"]
+                    and cron == default_spec["cron"]
+                    and prompt == default_spec["prompt"]
+                ):
+                    new_overrides.pop(job_id, None)
+                else:
+                    entry: dict[str, Any] = {"enabled": enabled, "cron": cron}
+                    if prompt != default_spec["prompt"]:
+                        entry["prompt"] = prompt
+                    new_overrides[job_id] = entry
+
+        patch: dict[str, Any] = {"trigger_overrides": new_overrides}
+        if payload.scheduler_enabled is not None:
+            patch["scheduler_enabled"] = payload.scheduler_enabled
+        if payload.timezone is not None and payload.timezone.strip():
+            patch["timezone"] = payload.timezone.strip()
+        if payload.clear_webhook_secret:
+            patch["clear_webhook_secret"] = True
+        elif payload.webhook_secret and payload.webhook_secret.strip():
+            patch["webhook_secret"] = payload.webhook_secret.strip()
+
+        resolved_runtime_store.update(patch)
+        updated = resolved_runtime_store.resolve(resolved_settings)
+        scheduler.reconfigure(
+            enabled=updated.scheduler_enabled,
+            timezone=updated.timezone,
+            trigger_overrides=updated.trigger_overrides,
+        )
+        return _build_triggers_payload()
+
+    @api.post("/api/webhooks/{task}")
+    async def trigger_webhook(
+        task: str,
+        request: Request,
+        x_webhook_token: str | None = Header(default=None, alias="X-Webhook-Token"),
+    ) -> dict[str, Any]:
+        if task not in VALID_TASKS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid task {task!r}. Expected one of: {', '.join(VALID_TASKS)}.",
+            )
+        eff = resolved_runtime_store.resolve(resolved_settings)
+        if eff.webhook_secret:
+            provided = (x_webhook_token or "").strip()
+            if not provided or not hmac.compare_digest(provided, eff.webhook_secret):
+                raise HTTPException(status_code=401, detail="Invalid or missing webhook token.")
+        custom_prompt: str | None = None
+        raw_body = await request.body()
+        if raw_body:
+            try:
+                body_json = await request.json()
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=400, detail="Webhook body must be valid JSON."
+                ) from exc
+            if isinstance(body_json, dict) and isinstance(body_json.get("message"), str):
+                custom_prompt = body_json["message"].strip() or None
+        typed_task: Literal["email_jobs", "jira_hours"] = (
+            "email_jobs" if task == "email_jobs" else "jira_hours"
+        )
+        try:
+            return await resolved_runner.trigger_scheduled(typed_task, prompt=custom_prompt)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=_redact_secrets(str(exc), resolved_settings),
+            ) from exc
+
     @api.get("/api/scheduler")
     async def get_scheduler_status() -> dict[str, Any]:
         return scheduler.status()
@@ -364,6 +655,7 @@ def create_app(
             scheduler.reconfigure(
                 enabled=effective.scheduler_enabled,
                 timezone=effective.timezone,
+                trigger_overrides=effective.trigger_overrides,
             )
 
         await resolved_telegram_bot.restart()

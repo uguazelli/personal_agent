@@ -61,8 +61,9 @@ an existing project follows the evolving standard.
 ├── <package_name>/                   # Named Python package (NOT bare src/)
 │   ├── __init__.py
 │   ├── state.py                      # Pure TypedDict states + Annotated reducers + helpers
+│   ├── agents_registry.py            # Single source of truth for agent prompts, roles & tools
 │   ├── runner.py                     # Async SQLite checkpointer + execution wrapper
-│   ├── scheduler.py                  # APScheduler cron triggers (1 file)
+│   ├── scheduler.py                  # APScheduler cron triggers (1 file, editable 5-field cron)
 │   ├── telegram_bot.py               # Optional Telegram polling entry point (1 file)
 │   ├── config/
 │   │   ├── __init__.py
@@ -176,6 +177,7 @@ docker compose run --rm app pytest -v
 ---
 
 ## 7. Changelog / Evolution
+- **v1.7.0 (2026-12-25) — Spec 007:** Added `agents_registry.py` as the single source of truth for agent prompts, model roles, and bound tools (exposing editable `prompt_overrides` and fixing `safe_model_label()` to respect `model_overrides`). Split dashboard config into **Agents** (prompts/tools/models) and **Triggers** (editable 5-field cron schedules + optional write-only secret `POST /api/webhooks/{task}`), removing accidental sidebar/empty-state quick triggers.
 - **v1.6.0 (2026-12-25) — Spec 006:** Removed runtime `MockStore`, `mock_state.json`, `/api/mock-state` endpoints, and mock UI panels. Replaced with `integrations/unconfigured.py` defaults (quiet `[]` reads, explicit `IntegrationNotConfiguredError` writes), direct client injection on `AgentRunner`, and test-only doubles in `tests/fakes.py`.
 - **v1.5.1 (2026-12-24) — Spec 005:** Extended `data/runtime_config.json` convention to include write-only LLM provider API keys, `ollama_base_url`, and per-role `model_overrides` (making `.env` optional), plus `static/favicon.svg`.
 - **v1.5.0 (2026-12-24) — Spec 004:** Split zero-build dashboard into modular `api/static/` (`index.html`, `styles.css`, `app.js`) served at `/static` and standardized modern theming (`<meta name="color-scheme" content="light dark">`, inline FOUC-prevention script, `light-dark()` tokens, `@media (prefers-color-scheme: dark)` fallback, `@media (forced-colors: active)` safe borders, quick toggle + 3-state System/Light/Dark in Settings).
