@@ -1,4 +1,4 @@
-"""External integration protocols and mock adapters."""
+"""External integration protocols and default unconfigured adapters."""
 
 from personal_agent.integrations.base import (
     EmailClient,
@@ -11,27 +11,25 @@ from personal_agent.integrations.base import (
     JobListing,
     JobsClient,
 )
-from personal_agent.integrations.mock import (
-    MockEmailClient,
-    MockJiraClient,
-    MockJobsClient,
-    MockStore,
-    get_mock_clients,
+from personal_agent.integrations.unconfigured import (
+    IntegrationNotConfiguredError,
+    UnconfiguredEmailClient,
+    UnconfiguredJiraClient,
+    UnconfiguredJobsClient,
 )
 
 __all__ = [
     "EmailClient",
     "EmailDraft",
     "EmailMessage",
+    "IntegrationNotConfiguredError",
     "JiraClient",
     "JiraIssue",
     "JiraWorklogEntry",
     "JobApplicationDraft",
     "JobListing",
     "JobsClient",
-    "MockEmailClient",
-    "MockJiraClient",
-    "MockJobsClient",
-    "MockStore",
-    "get_mock_clients",
+    "UnconfiguredEmailClient",
+    "UnconfiguredJiraClient",
+    "UnconfiguredJobsClient",
 ]

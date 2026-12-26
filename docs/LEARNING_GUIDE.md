@@ -9,7 +9,7 @@ and scheduled background runs.
 
 | Milestone | Files to Study | Core Concepts |
 | --- | --- | --- |
-| **1. Foundations & Multi-Model Config** | `config/models.yaml`, `config/profile.yaml`, `personal_agent/config/settings.py`, `personal_agent/config/models.py`, `personal_agent/integrations/base.py`, `personal_agent/integrations/mock.py` | Typed settings, Protocol-based adapters, per-role LLM routing (`openrouter`), safe local state |
+| **1. Foundations & Multi-Model Config** | `config/models.yaml`, `config/profile.yaml`, `personal_agent/config/settings.py`, `personal_agent/config/models.py`, `personal_agent/integrations/base.py`, `personal_agent/integrations/unconfigured.py` | Typed settings, Protocol-based adapters, per-role LLM routing (`openrouter`), safe defaults |
 | **2. State & Reducers** | `personal_agent/state.py` | `TypedDict` state schemas, `Annotated` reducers (`add_messages`, append-only `trace`) |
 | **3. Subgraphs & Conditional Edges** | `personal_agent/graphs/email_jobs/`, `personal_agent/graphs/jira/` | Top-level node functions (`nodes.py`), one-screen wiring (`graph.py`), structured outputs, deterministic Python guardrails, conditional branching |
 | **4. Human-in-the-Loop & Checkpointing** | `personal_agent/graphs/email_jobs/nodes.py`, `personal_agent/graphs/jira/nodes.py`, `personal_agent/runner.py` | `interrupt()`, `Command(resume=...)`, `AsyncSqliteSaver`, thread IDs, resuming across restarts |
@@ -73,7 +73,7 @@ must exist".
 **Hands-on exercises:**
 1. Run `docker compose run --rm app pytest -v tests/test_graphs.py` and read how stub LLMs test the
    entire graph with zero API calls or network cost.
-2. Add a new mock email in `personal_agent/integrations/mock.py` and run
+2. Add a fake email in `tests/fakes.py` and run
    **"Check Emails & Jobs"** from the UI to see whether `triage_and_score`
    classifies it as `ignore`, `reply`, or `job_lead`.
 3. Add a custom validation rule in `personal_agent/graphs/jira/nodes.py`
@@ -94,7 +94,7 @@ same point, passing `decision` back as the return value of `interrupt()`.
 2. Restart the container (`docker compose restart`) while the run is paused.
    Reload the UI—the paused approval card should still be there!
 3. Edit an hour value in the Approval Inbox, click **Approve & Log**, and verify
-   the Mock State & Action Log records your edited hours (not the original draft).
+   the run trace and persisted state record your edited hours (not the original draft).
 4. Trigger **Check Emails & Jobs** again, reject all items, and confirm no
    emails or applications were sent.
 
@@ -132,6 +132,6 @@ docker compose up --build
 docker compose run --rm app ruff check personal_agent tests
 docker compose run --rm app pytest -v
 
-# Stop containers (persistent SQLite & mock data remain in the agent_data volume)
+# Stop containers (persistent SQLite checkpoints & runtime config remain in the agent_data volume)
 docker compose down
 ```

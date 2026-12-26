@@ -4,7 +4,7 @@ description: >-
   Bootstrap or evolve a Python 3.11 + LangGraph + FastAPI + Docker Compose agent
   project using this standard architecture: zero local installs (uv inside
   Docker), spec-driven development, AGENTS.md, role-based OpenRouter routing,
-  HITL interrupt() approvals, mock-first Protocol adapters, and readable
+  HITL interrupt() approvals, Protocol-based adapters with unconfigured defaults, and readable
   anti-overengineering folder/function organization.
 ---
 
@@ -72,7 +72,7 @@ an existing project follows the evolving standard.
 │   ├── integrations/
 │   │   ├── __init__.py
 │   │   ├── base.py                   # Domain Pydantic models + @runtime_checkable Protocols
-│   │   └── mock.py                   # Stateful JSON MockStore + mock adapters
+│   │   └── unconfigured.py           # Default unconfigured Protocol adapters (real clients plug in here)
 │   ├── tools/
 │   │   ├── __init__.py
 │   │   └── <domain>.py               # Reusable @tool factories (1 file per domain, e.g., email.py, jira.py)
@@ -93,7 +93,8 @@ an existing project follows the evolving standard.
 └── tests/                            # Flat test folder (easy to scan)
     ├── __init__.py
     ├── test_models.py
-    ├── test_mock_integrations.py
+    ├── fakes.py                      # In-memory fake clients strictly for pytest
+    ├── test_integrations.py
     ├── test_graphs.py
     └── test_api.py
 ```
@@ -111,7 +112,7 @@ an existing project follows the evolving standard.
 4. **One clear home per concern:** settings/profile YAML in `config/settings.py`, LLM factory & `invoke_structured` in `config/models.py`, pure `TypedDict` state & reducers in `state.py`.
 5. **Classes, schemas, and states first; helpers below:** in every module, define main classes, Pydantic schemas, `Protocol`s, and `TypedDict` states at the top (immediately after imports/constants) and place private helpers, seed data, and utility functions below them. Use `from __future__ import annotations` so forward references (like `Annotated[..., append_trace]`) resolve cleanly.
 6. **Agent loop vs deterministic node:** use an LLM tool-calling loop (`bind_tools` + `ToolNode` + `tools_condition`) only when steps are unpredictable (e.g., interactive Q&A, browser navigation). Use deterministic Python nodes when steps are predictable (e.g., posting human-approved Jira worklogs or appending approved spreadsheet rows).
-7. **`integrations/` vs `tools/` boundary:** keep low-level API/MCP/mock clients and `Protocol`s in `integrations/`. Put thin, reusable LangChain `@tool` factories (`build_<domain>_tools(client)`) in `tools/<domain>.py` (one file per tool domain, not one file per function) **only** for capabilities an LLM chooses to invoke dynamically.
+7. **`integrations/` vs `tools/` boundary:** keep low-level API/MCP clients and `Protocol`s in `integrations/`. Put thin, reusable LangChain `@tool` factories (`build_<domain>_tools(client)`) in `tools/<domain>.py` (one file per tool domain, not one file per function) **only** for capabilities an LLM chooses to invoke dynamically.
 
 ---
 
@@ -129,7 +130,7 @@ Key `docker-compose.yml` pattern:
 - `env_file: [{ path: .env, required: false }]`
 - Redirect caches inside container: `PYTEST_ADDOPTS="-o cache_dir=/tmp/pytest_cache"`, `RUFF_CACHE_DIR="/tmp/ruff_cache"`
 - Bind-mount `./<package_name>`, `./config`, `./tests` for fast reload & test runs
-- Persist SQLite checkpoints and mock state in a named Docker volume (`agent_data:/app/data`)
+- Persist SQLite checkpoints and runtime config in a named Docker volume (`agent_data:/app/data`)
 - **Docker Compose Watch (`develop.watch`):**
   - `action: rebuild` on `pyproject.toml`, `uv.lock`, and `Dockerfile` (auto-rebuilds when dependencies or image change)
   - `action: sync+restart` on `./config` (restarts cleanly on YAML config changes)
@@ -155,9 +156,9 @@ docker compose run --rm app pytest -v
 - **State & Reducers:** use `TypedDict(total=False)` with `Annotated[list[AnyMessage], add_messages]` and a deduplicating append-only `trace` reducer so subgraphs never double-log shared entries.
 - **Role-Based LLM Routing:** always resolve models via `get_llm(role)` + `config/models.yaml`; never hardcode model names inside nodes.
 - **Structured Outputs + Stubs:** use `invoke_structured(llm, Schema, messages)` so production models use `.with_structured_output()` and unit-test stubs fall back cleanly to JSON.
-- **Mock-First Protocols:** place external clients behind `@runtime_checkable` `Protocol` interfaces in `integrations/base.py` with JSON-backed mock adapters in `integrations/mock.py`.
+- **Protocol-Based Adapters:** place external clients behind `@runtime_checkable` `Protocol` interfaces in `integrations/base.py`. Provide safe `Unconfigured*Client` defaults (reads return `[]`, writes raise `IntegrationNotConfiguredError`) in `integrations/unconfigured.py` and inject real adapters directly into `AgentRunner`.
 - **HITL by Default:** every external write action must pause at LangGraph `interrupt(payload)` with a deterministic validation guardrail before review and execute only approved items after `Command(resume=decision)`.
-- **Deterministic Tests:** inject stub LLMs and `tmp_path` SQLite/MockStore so `pytest` never makes network calls or requires API keys.
+- **Deterministic Tests:** inject stub LLMs, `tmp_path` SQLite, and in-memory fakes from `tests/fakes.py` so `pytest` never makes network calls or requires API keys.
 - **Secrets:** never commit `.env` or return API keys/tokens in API responses, UI fields, or logs (only booleans like `api_keys_configured` / `telegram_bot_token_configured`). UI-managed runtime overrides (Telegram, LLM provider API keys, and per-role `model_overrides`) belong in gitignored `data/runtime_config.json` inside the persistent Docker volume (`write-only` secrets: blank input preserves existing, explicit `clear_<secret>` clears) — `.env` is optional when defaults suffice.
 - **Channel Allowlists:** messaging entry points (e.g., Telegram) must fail closed — an empty or unlisted user-ID allowlist denies all commands and approval callbacks.
 - **Zero-Build Modern Theming:** serve modular `api/static/{index.html,styles.css,app.js}` via FastAPI `StaticFiles` at `/static`; ship `<meta name="color-scheme" content="light dark">`, a tiny inline FOUC-prevention script reading `localStorage`, CSS `light-dark()` tokens with `@media (prefers-color-scheme: dark)` fallback and `@media (forced-colors: active)` safe borders, a 1-click quick toggle in the shell footer, and a 3-state System/Light/Dark control in Settings (synced via `storage` events).
@@ -175,6 +176,7 @@ docker compose run --rm app pytest -v
 ---
 
 ## 7. Changelog / Evolution
+- **v1.6.0 (2026-12-25) — Spec 006:** Removed runtime `MockStore`, `mock_state.json`, `/api/mock-state` endpoints, and mock UI panels. Replaced with `integrations/unconfigured.py` defaults (quiet `[]` reads, explicit `IntegrationNotConfiguredError` writes), direct client injection on `AgentRunner`, and test-only doubles in `tests/fakes.py`.
 - **v1.5.1 (2026-12-24) — Spec 005:** Extended `data/runtime_config.json` convention to include write-only LLM provider API keys, `ollama_base_url`, and per-role `model_overrides` (making `.env` optional), plus `static/favicon.svg`.
 - **v1.5.0 (2026-12-24) — Spec 004:** Split zero-build dashboard into modular `api/static/` (`index.html`, `styles.css`, `app.js`) served at `/static` and standardized modern theming (`<meta name="color-scheme" content="light dark">`, inline FOUC-prevention script, `light-dark()` tokens, `@media (prefers-color-scheme: dark)` fallback, `@media (forced-colors: active)` safe borders, quick toggle + 3-state System/Light/Dark in Settings).
 - **v1.4.0 (2026-12-24) — Spec 003:** Added single-file Telegram long-polling entry point (`telegram_bot.py` sharing `AgentRunner`, fail-closed allowlist, HITL inline buttons), persistent write-only `data/runtime_config.json` (`config/runtime.py`), and `GET`/`PUT /api/settings` with dashboard Settings tab.

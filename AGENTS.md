@@ -47,12 +47,12 @@ If a spec does not change the standard, explicitly write `Skill Impact: None` in
 - **Never commit secrets.** `.env` is gitignored; document new variables only in `.env.example`.
 - **Never leak API keys** in API responses, logs, or UI views (only booleans like `api_keys_configured`).
 - **HITL by default:** any external write action (email send, job application, Jira worklog submission) must pause at LangGraph `interrupt()` and execute only approved items on resume.
-- Keep mock adapters behind `@runtime_checkable` `Protocol` interfaces so real APIs can be swapped in without modifying graphs.
+- Keep external adapters behind `@runtime_checkable` `Protocol` interfaces so real APIs can be swapped in without modifying graphs.
 
 ### 5. Code & Documentation Standards
 - Keep LangGraph code readable and educational: every graph module should explain **which LangGraph concept it teaches** in its module docstring.
 - Avoid over-engineering: keep folders flat (no folder for a single file, no empty `services/` or `crud/` boilerplate layers).
-- Keep `integrations/` (low-level API/MCP/mock clients & `Protocol`s) distinct from `tools/` (thin reusable `@tool` factories for LLM tool-calling only; one file per tool domain, never wrap deterministic post-approval writes in unnecessary `@tool`s).
+- Keep `integrations/` (low-level API/MCP clients & `Protocol`s) distinct from `tools/` (thin reusable `@tool` factories for LLM tool-calling only; one file per tool domain, never wrap deterministic post-approval writes in unnecessary `@tool`s).
 - Use an LLM tool-calling agent loop (`bind_tools` + `ToolNode`) only when steps are unpredictable; use deterministic Python nodes when steps are predictable.
 - For non-trivial subgraphs, keep node logic (`nodes.py`, top-level functions + `Deps` dataclass) separate from `StateGraph` wiring (`graph.py`, one screen).
 - Use role-based LLM routing (`get_llm(role)` + `config/models.yaml`) instead of hardcoding model names inside nodes.
@@ -70,7 +70,7 @@ If a spec does not change the standard, explicitly write `Skill Impact: None` in
   - `scheduler.py` — APScheduler weekday cron jobs (with optional notification callback)
   - `telegram_bot.py` — optional single-file Telegram long-polling entry point (fail-closed allowlist + HITL inline buttons)
   - `config/` — typed `.env` settings, `runtime.py` (`data/runtime_config.json` write-only overrides for Telegram, provider API keys & model routing), profile loader & multi-model LLM factory
-  - `integrations/` — `Protocol` interfaces and mock adapters
+  - `integrations/` — `Protocol` interfaces and default unconfigured adapters (real adapters plug in here)
   - `tools/` — reusable `@tool` factories (`email.py`, `jira.py`, one file per tool domain)
   - `graphs/` — `supervisor.py` (with `ToolNode` read-only chat loop) and 2-file subgraphs (`email_jobs/`, `jira/`)
   - `api/` — FastAPI app and modular zero-build dashboard UI (`static/index.html`, `static/styles.css`, `static/app.js`, `static/favicon.svg`)

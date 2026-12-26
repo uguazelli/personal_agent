@@ -11,9 +11,9 @@ import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 
 from personal_agent.config.settings import Settings
-from personal_agent.integrations.mock import MockStore
 from personal_agent.runner import AgentRunner
 from personal_agent.state import append_trace
+from tests.fakes import make_fake_clients
 
 
 class _StructuredRunnable:
@@ -53,7 +53,6 @@ def _make_settings(tmp_path: Path) -> Settings:
     return Settings(
         openrouter_api_key="",
         sqlite_db_path=str(tmp_path / "checkpoints.db"),
-        mock_state_path=str(tmp_path / "mock_state.json"),
         models_config_path="config/models.yaml",
         profile_config_path="config/profile.yaml",
         scheduler_enabled=False,
@@ -182,10 +181,12 @@ def _make_llm_factory(
 @pytest.mark.asyncio
 async def test_supervisor_routes_to_direct_chat(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
-    store = MockStore(settings.mock_state_path)
+    email_client, jobs_client, jira_client = make_fake_clients()
     runner = AgentRunner(
         settings=settings,
-        mock_store=store,
+        email_client=email_client,
+        jobs_client=jobs_client,
+        jira_client=jira_client,
         llm_factory=_make_llm_factory(chat_reply="Hi there!"),
     )
     await runner.startup()
@@ -206,10 +207,12 @@ async def test_supervisor_routes_to_direct_chat(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_email_jobs_partial_approval_and_full_rejection(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
-    store = MockStore(settings.mock_state_path)
+    email_client, jobs_client, jira_client = make_fake_clients()
     runner = AgentRunner(
         settings=settings,
-        mock_store=store,
+        email_client=email_client,
+        jobs_client=jobs_client,
+        jira_client=jira_client,
         llm_factory=_make_llm_factory(),
     )
     await runner.startup()
@@ -237,10 +240,9 @@ async def test_email_jobs_partial_approval_and_full_rejection(tmp_path: Path) ->
         assert resumed["status"] == "completed"
         assert resumed["pending_interrupt"] is None
 
-        state = store.load()
-        assert len(state["sent_emails"]) == 1
-        assert state["sent_emails"][0]["body"] == "Edited reply body."
-        assert state["applications"] == []
+        assert len(email_client.sent_emails) == 1
+        assert email_client.sent_emails[0].body == "Edited reply body."
+        assert jobs_client.applications == []
 
         # 2) Full rejection: zero additional side effects.
         paused2 = await runner.start_run("Check emails and jobs again")
@@ -249,9 +251,8 @@ async def test_email_jobs_partial_approval_and_full_rejection(tmp_path: Path) ->
         assert rejected["status"] == "completed"
         assert "rejected" in rejected["assistant_message"].lower()
 
-        state2 = store.load()
-        assert len(state2["sent_emails"]) == 1
-        assert state2["applications"] == []
+        assert len(email_client.sent_emails) == 1
+        assert jobs_client.applications == []
     finally:
         await runner.shutdown()
 
@@ -259,7 +260,7 @@ async def test_email_jobs_partial_approval_and_full_rejection(tmp_path: Path) ->
 @pytest.mark.asyncio
 async def test_jira_guardrails_and_edited_resume(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
-    store = MockStore(settings.mock_state_path)
+    email_client, jobs_client, jira_client = make_fake_clients()
 
     def bad_and_over_target_entries(payload: dict[str, Any]) -> list[dict[str, Any]]:
         valid_key = payload["assigned_issues"][0]["key"]
@@ -271,7 +272,9 @@ async def test_jira_guardrails_and_edited_resume(tmp_path: Path) -> None:
 
     runner = AgentRunner(
         settings=settings,
-        mock_store=store,
+        email_client=email_client,
+        jobs_client=jobs_client,
+        jira_client=jira_client,
         llm_factory=_make_llm_factory(jira_entries_fn=bad_and_over_target_entries),
     )
     await runner.startup()
@@ -310,11 +313,10 @@ async def test_jira_guardrails_and_edited_resume(tmp_path: Path) -> None:
         assert resumed["status"] == "completed"
         assert resumed["pending_interrupt"] is None
 
-        worklogs = store.load()["worklogs"]
-        assert len(worklogs) == 1
-        assert worklogs[0]["issue_key"] == kept["issue_key"]
-        assert worklogs[0]["hours"] == 6.5
-        assert worklogs[0]["comment"] == "Edited worklog comment"
+        assert len(jira_client.worklogs) == 1
+        assert jira_client.worklogs[0].issue_key == kept["issue_key"]
+        assert jira_client.worklogs[0].hours == 6.5
+        assert jira_client.worklogs[0].comment == "Edited worklog comment"
     finally:
         await runner.shutdown()
 
@@ -322,10 +324,12 @@ async def test_jira_guardrails_and_edited_resume(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_trigger_scheduled_email_jobs_and_jira_hours(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
-    store = MockStore(settings.mock_state_path)
+    email_client, jobs_client, jira_client = make_fake_clients()
     runner = AgentRunner(
         settings=settings,
-        mock_store=store,
+        email_client=email_client,
+        jobs_client=jobs_client,
+        jira_client=jira_client,
         llm_factory=_make_llm_factory(),
     )
     await runner.startup()
@@ -371,7 +375,7 @@ def test_append_trace_deduplicates_entries() -> None:
 @pytest.mark.asyncio
 async def test_email_jobs_skips_drafting_when_nothing_actionable(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
-    store = MockStore(settings.mock_state_path)
+    email_client, jobs_client, jira_client = make_fake_clients()
     writer_called = False
 
     def factory(role: str) -> StubLLM:
@@ -412,7 +416,13 @@ async def test_email_jobs_skips_drafting_when_nothing_actionable(tmp_path: Path)
             raise AssertionError("writer role should not be called when nothing is actionable")
         raise AssertionError(f"Unexpected role: {role}")
 
-    runner = AgentRunner(settings=settings, mock_store=store, llm_factory=factory)
+    runner = AgentRunner(
+        settings=settings,
+        email_client=email_client,
+        jobs_client=jobs_client,
+        jira_client=jira_client,
+        llm_factory=factory,
+    )
     await runner.startup()
     try:
         res = await runner.start_run("Check my inbox")
@@ -427,18 +437,30 @@ async def test_email_jobs_skips_drafting_when_nothing_actionable(tmp_path: Path)
 @pytest.mark.asyncio
 async def test_paused_hitl_run_survives_runner_restart(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
-    store = MockStore(settings.mock_state_path)
+    email_client, jobs_client, jira_client = make_fake_clients()
     factory = _make_llm_factory()
 
-    runner1 = AgentRunner(settings=settings, mock_store=store, llm_factory=factory)
+    runner1 = AgentRunner(
+        settings=settings,
+        email_client=email_client,
+        jobs_client=jobs_client,
+        jira_client=jira_client,
+        llm_factory=factory,
+    )
     await runner1.startup()
     paused = await runner1.trigger_scheduled("jira_hours")
     thread_id = paused["thread_id"]
     assert paused["status"] == "waiting_approval"
     await runner1.shutdown()
 
-    # Start a brand-new AgentRunner pointing at the same SQLite DB & MockStore.
-    runner2 = AgentRunner(settings=settings, mock_store=store, llm_factory=factory)
+    # Start a brand-new AgentRunner pointing at the same SQLite DB & fake clients.
+    runner2 = AgentRunner(
+        settings=settings,
+        email_client=email_client,
+        jobs_client=jobs_client,
+        jira_client=jira_client,
+        llm_factory=factory,
+    )
     await runner2.startup()
     try:
         runs = await runner2.list_runs()
@@ -449,7 +471,7 @@ async def test_paused_hitl_run_survives_runner_restart(tmp_path: Path) -> None:
         resumed = await runner2.resume_run(thread_id, {"approved": True})
         assert resumed["status"] == "completed"
         assert resumed["pending_interrupt"] is None
-        assert len(store.load()["worklogs"]) == 1
+        assert len(jira_client.worklogs) == 1
     finally:
         await runner2.shutdown()
 
@@ -458,7 +480,7 @@ async def test_paused_hitl_run_survives_runner_restart(tmp_path: Path) -> None:
 async def test_direct_chat_calls_read_only_jira_tool(tmp_path: Path) -> None:
     """Verify direct_chat loops through ToolNode when the LLM emits a tool call."""
     settings = _make_settings(tmp_path)
-    store = MockStore(settings.mock_state_path)
+    email_client, jobs_client, jira_client = make_fake_clients()
     bound_tool_names: list[str] = []
 
     class ToolCallingChatLLM:
@@ -492,7 +514,13 @@ async def test_direct_chat_calls_read_only_jira_tool(tmp_path: Path) -> None:
             return ToolCallingChatLLM()
         raise AssertionError(f"Unexpected role: {role}")
 
-    runner = AgentRunner(settings=settings, mock_store=store, llm_factory=factory)
+    runner = AgentRunner(
+        settings=settings,
+        email_client=email_client,
+        jobs_client=jobs_client,
+        jira_client=jira_client,
+        llm_factory=factory,
+    )
     await runner.startup()
     try:
         res = await runner.start_run("What Jira tickets are assigned to me?")
