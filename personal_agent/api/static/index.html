@@ -105,7 +105,7 @@
             <rect x="3" y="14" width="7" height="7" rx="1" />
             <rect x="14" y="14" width="7" height="7" rx="1" />
           </svg>
-          <span>Models &amp; Mock</span>
+          <span>Models &amp; Schedule</span>
         </a>
         <a href="#settings" class="nav-item" data-nav="settings">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -274,16 +274,15 @@
         </div>
       </section>
 
-      <!-- View 4: Models & Mock Data -->
+      <!-- View 4: Models & Schedule -->
       <section id="view-models" class="view" data-view="models" aria-labelledby="heading-models" hidden>
         <header class="view-header">
           <div class="view-header-text">
-            <h1 id="heading-models" class="view-title">Models &amp; Mock</h1>
-            <p class="view-subtitle">OpenRouter role routing, weekday schedules, and sandbox state.</p>
+            <h1 id="heading-models" class="view-title">Models &amp; Schedule</h1>
+            <p class="view-subtitle">LLM role routing and weekday cron schedules.</p>
           </div>
           <div class="view-header-actions">
-            <button id="btnRefreshModelsMock" class="btn btn-sm" type="button">Refresh</button>
-            <button id="btnResetMock" class="btn btn-danger btn-sm" type="button">Reset mock data</button>
+            <button id="btnRefreshModels" class="btn btn-sm" type="button">Refresh</button>
           </div>
         </header>
 
@@ -325,42 +324,6 @@
             </div>
             <div id="schedulerTableWrap" class="table-wrap">
               <div class="empty-inline">Loading scheduler…</div>
-            </div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-header">
-              <div>
-                <h2 class="panel-title">Mock State Summary</h2>
-                <p class="panel-desc">Local sandbox store backing email, jobs, and Jira adapters.</p>
-              </div>
-            </div>
-            <div class="panel-body">
-              <div id="mockStats" class="stats-grid"></div>
-            </div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-header">
-              <div>
-                <h2 class="panel-title">Action Log</h2>
-                <p class="panel-desc">Side effects executed by mock adapters (newest first).</p>
-              </div>
-            </div>
-            <div class="panel-body">
-              <div id="actionLogList" class="action-log-list"></div>
-            </div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-header">
-              <div>
-                <h2 class="panel-title">State Inspector</h2>
-                <p class="panel-desc">Raw JSON snapshot per collection.</p>
-              </div>
-            </div>
-            <div class="panel-body">
-              <div id="mockDetails" class="details-stack"></div>
             </div>
           </div>
         </div>

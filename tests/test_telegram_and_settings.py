@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 from personal_agent.api.app import create_app
 from personal_agent.config.runtime import RuntimeConfigStore, parse_allowed_user_ids
 from personal_agent.config.settings import Settings
-from personal_agent.integrations.mock import MockStore
 from personal_agent.telegram_bot import TelegramBotService, format_approval_message
 
 
@@ -93,7 +92,6 @@ def _make_settings(tmp_path: Path) -> Settings:
         telegram_bot_token="123456:env-secret-token",
         telegram_allowed_user_ids="",
         sqlite_db_path=str(tmp_path / "checkpoints.db"),
-        mock_state_path=str(tmp_path / "mock_state.json"),
         runtime_config_path=str(tmp_path / "runtime_config.json"),
     )
 
@@ -137,7 +135,6 @@ def test_runtime_config_store_write_only_secrets(tmp_path: Path) -> None:
 def test_settings_api_endpoints_never_leak_secrets(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
     runtime_store = RuntimeConfigStore(settings.runtime_config_path)
-    mock_store = MockStore(settings.mock_state_path)
     runner = FakeRunner()
 
     restarts = 0
@@ -170,7 +167,6 @@ def test_settings_api_endpoints_never_leak_secrets(tmp_path: Path) -> None:
     app = create_app(
         runner=runner,  # type: ignore[arg-type]
         settings=settings,
-        mock_store=mock_store,
         runtime_config_store=runtime_store,
         telegram_bot=FakeBot(),  # type: ignore[arg-type]
     )

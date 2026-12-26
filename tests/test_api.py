@@ -8,8 +8,8 @@ from fastapi.testclient import TestClient
 
 from personal_agent.api.app import create_app
 from personal_agent.config.settings import Settings
-from personal_agent.integrations.mock import MockStore
 from personal_agent.runner import AgentRunner
+from tests.fakes import make_fake_clients
 from tests.test_graphs import _make_llm_factory
 
 
@@ -17,24 +17,25 @@ def _build_test_client(tmp_path: Path):
     settings = Settings(
         openrouter_api_key="sk-or-test-secret-value",
         sqlite_db_path=str(tmp_path / "checkpoints.db"),
-        mock_state_path=str(tmp_path / "mock_state.json"),
         models_config_path="config/models.yaml",
         profile_config_path="config/profile.yaml",
         scheduler_enabled=False,
         timezone="UTC",
     )
-    store = MockStore(settings.mock_state_path)
+    email_client, jobs_client, jira_client = make_fake_clients()
     runner = AgentRunner(
         settings=settings,
-        mock_store=store,
+        email_client=email_client,
+        jobs_client=jobs_client,
+        jira_client=jira_client,
         llm_factory=_make_llm_factory(),
     )
-    app = create_app(runner=runner, settings=settings, mock_store=store)
-    return app, settings
+    app = create_app(runner=runner, settings=settings)
+    return app, settings, email_client
 
 
-def test_dashboard_models_and_mock_state_endpoints(tmp_path: Path) -> None:
-    app, settings = _build_test_client(tmp_path)
+def test_dashboard_models_and_mock_endpoints_removed(tmp_path: Path) -> None:
+    app, settings, email_client = _build_test_client(tmp_path)
     with TestClient(app) as client:
         # GET /
         dash = client.get("/")
@@ -66,14 +67,11 @@ def test_dashboard_models_and_mock_state_endpoints(tmp_path: Path) -> None:
         assert models_body["scheduler"]["enabled"] is False
         assert models_body["api_keys_configured"]["openrouter"] is True
 
-        # GET /api/mock-state
-        state_resp = client.get("/api/mock-state")
-        assert state_resp.status_code == 200
-        initial_state = state_resp.json()
-        assert len(initial_state["emails"]) >= 1
-        assert initial_state["sent_emails"] == []
+        # Removed mock endpoints return 404
+        assert client.get("/api/mock-state").status_code == 404
+        assert client.post("/api/mock-state/reset").status_code == 404
 
-        # Trigger email_jobs, approve one email, verify reset clears it
+        # Trigger email_jobs, approve one email, verify fake client recorded it
         chat_resp = client.post("/api/chat", json={"message": "Check my inbox and jobs"})
         assert chat_resp.status_code == 200
         paused = chat_resp.json()
@@ -88,18 +86,11 @@ def test_dashboard_models_and_mock_state_endpoints(tmp_path: Path) -> None:
         )
         assert resume_resp.status_code == 200
         assert resume_resp.json()["status"] == "completed"
-        assert len(client.get("/api/mock-state").json()["sent_emails"]) == 1
-
-        # POST /api/mock-state/reset
-        reset_resp = client.post("/api/mock-state/reset")
-        assert reset_resp.status_code == 200
-        reset_state = reset_resp.json()
-        assert reset_state["sent_emails"] == []
-        assert reset_state["action_log"] == []
+        assert len(email_client.sent_emails) == 1
 
 
 def test_chat_resume_runs_and_trigger_flow(tmp_path: Path) -> None:
-    app, _ = _build_test_client(tmp_path)
+    app, _, _ = _build_test_client(tmp_path)
     with TestClient(app) as client:
         # POST /api/chat -> waiting_approval
         chat_resp = client.post("/api/chat", json={"message": "Please check my emails and jobs"})
@@ -144,7 +135,7 @@ def test_chat_resume_runs_and_trigger_flow(tmp_path: Path) -> None:
 
 
 def test_invalid_task_and_unknown_thread_errors(tmp_path: Path) -> None:
-    app, _ = _build_test_client(tmp_path)
+    app, _, _ = _build_test_client(tmp_path)
     with TestClient(app) as client:
         bad_task = client.post("/api/trigger/not_a_real_task")
         assert bad_task.status_code == 400

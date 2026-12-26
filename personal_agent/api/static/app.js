@@ -403,7 +403,7 @@
       if (result.status === "waiting_approval") {
         toast("Run paused for approval — open Approvals to review.", "info");
       }
-      await Promise.all([loadRuns(false), selectRun(result.thread_id, false), loadMockState()]);
+      await Promise.all([loadRuns(false), selectRun(result.thread_id, false)]);
     } catch (err) {
       toast(`Chat failed: ${err.message}`, "error");
     } finally {
@@ -619,7 +619,7 @@
         });
         renderChat();
       }
-      await Promise.all([loadRuns(false), selectRun(result.thread_id, false), loadMockState()]);
+      await Promise.all([loadRuns(false), selectRun(result.thread_id, false)]);
     } catch (err) {
       toast(`Resume failed: ${err.message}`, "error");
       if (btn) btn.disabled = false;
@@ -749,7 +749,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Models & Mock Data View
+  // Models & Schedule View
   // ---------------------------------------------------------------------------
 
   async function loadModelsAndScheduler() {
@@ -830,66 +830,6 @@
         : `<div class="empty-inline">No scheduled jobs.</div>`;
     } catch (err) {
       toast(`Failed to load models: ${err.message}`, "error");
-    }
-  }
-
-  async function loadMockState() {
-    try {
-      const data = await apiFetch("/api/mock-state");
-      const unread = Array.isArray(data.emails)
-        ? data.emails.filter((e) => !e.is_read).length
-        : 0;
-      const stats = [
-        ["Unread Emails", unread],
-        ["Total Emails", (data.emails || []).length],
-        ["Jobs", (data.jobs || []).length],
-        ["Jira Issues", (data.jira_issues || []).length],
-        ["Worklogs", (data.worklogs || []).length],
-        ["Sent Emails", (data.sent_emails || []).length],
-        ["Drafts", (data.drafts || []).length],
-        ["Applications", (data.applications || []).length],
-      ];
-      el("mockStats").innerHTML = stats
-        .map(([lbl, val]) => `<div class="stat"><div class="stat-val">${val}</div><div class="stat-lbl">${escapeHtml(lbl)}</div></div>`)
-        .join("");
-
-      const log = Array.isArray(data.action_log) ? [...data.action_log].reverse() : [];
-      el("actionLogList").innerHTML = log.length
-        ? log
-            .map((entry) => `
-              <div class="log-item">
-                <div class="log-head">
-                  <span class="badge badge-sky mono">${escapeHtml(entry.kind || "action")}</span>
-                  <span class="mono muted" style="font-size:11px;">${escapeHtml(fmtTime(entry.timestamp || entry.at))}</span>
-                </div>
-                <div class="log-detail">${escapeHtml(typeof entry.detail === "string" ? entry.detail : JSON.stringify(entry.detail))}</div>
-              </div>`)
-            .join("")
-        : `<div class="empty-inline">No actions logged yet.</div>`;
-
-      const sections = [
-        ["Emails", data.emails],
-        ["Job Listings", data.jobs],
-        ["Jira Issues", data.jira_issues],
-        ["Worklogs", data.worklogs],
-        ["Sent Emails", data.sent_emails],
-        ["Drafts", data.drafts],
-        ["Applications", data.applications],
-      ];
-      el("mockDetails").innerHTML = sections
-        .map(([label, items]) => {
-          const count = Array.isArray(items) ? items.length : 0;
-          return `
-            <details>
-              <summary>${escapeHtml(label)} <span class="muted">(${count})</span></summary>
-              <div class="details-body">
-                <pre class="json-view">${escapeHtml(JSON.stringify(items ?? [], null, 2))}</pre>
-              </div>
-            </details>`;
-        })
-        .join("");
-    } catch (err) {
-      toast(`Failed to load mock state: ${err.message}`, "error");
     }
   }
 
@@ -982,7 +922,7 @@
           : `Triggered ${task} (${result.status}).`,
         "success"
       );
-      await Promise.all([loadRuns(false), selectRun(result.thread_id, false), loadMockState()]);
+      await Promise.all([loadRuns(false), selectRun(result.thread_id, false)]);
       navigateTo(isPaused ? "approvals" : "runs");
     } catch (err) {
       toast(`Trigger ${task} failed: ${err.message}`, "error");
@@ -1062,9 +1002,7 @@
     // Refresh buttons
     el("btnRefreshApprovals").addEventListener("click", () => loadRuns(true));
     el("btnRefreshRuns").addEventListener("click", () => loadRuns(true));
-    el("btnRefreshModelsMock").addEventListener("click", () =>
-      Promise.all([loadModelsAndScheduler(), loadMockState()])
-    );
+    el("btnRefreshModels").addEventListener("click", () => loadModelsAndScheduler());
     el("btnReloadSettings").addEventListener("click", loadSettings);
 
     // Run filter pills
@@ -1076,24 +1014,6 @@
         });
         renderRunsList();
       });
-    });
-
-    // Reset mock data (with confirmation)
-    el("btnResetMock").addEventListener("click", async (e) => {
-      if (!window.confirm("Reset mock emails, jobs, Jira issues, and action log to initial seed data?")) {
-        return;
-      }
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      try {
-        await apiFetch("/api/mock-state/reset", { method: "POST" });
-        toast("Mock data reset to initial seed state.", "success");
-        await loadMockState();
-      } catch (err) {
-        toast(`Reset failed: ${err.message}`, "error");
-      } finally {
-        btn.disabled = false;
-      }
     });
 
     // Settings form (write-only Telegram & LLM provider secret handling)
@@ -1313,5 +1233,5 @@
   syncThemeUI();
   bindEvents();
   navigateTo(getViewFromHash(), false);
-  Promise.all([loadModelsAndScheduler(), loadRuns(false), loadMockState(), loadSettings()]);
+  Promise.all([loadModelsAndScheduler(), loadRuns(false), loadSettings()]);
 })();

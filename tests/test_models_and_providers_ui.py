@@ -11,7 +11,6 @@ from personal_agent.api.app import create_app
 from personal_agent.config.models import get_llm, get_model_label, load_model_configs
 from personal_agent.config.runtime import RuntimeConfigStore
 from personal_agent.config.settings import Settings
-from personal_agent.integrations.mock import MockStore
 
 
 class _DummyRunner:
@@ -59,7 +58,6 @@ def _make_settings(tmp_path: Path) -> Settings:
         google_api_key="",
         anthropic_api_key="",
         sqlite_db_path=str(tmp_path / "checkpoints.db"),
-        mock_state_path=str(tmp_path / "mock_state.json"),
         runtime_config_path=str(tmp_path / "runtime_config.json"),
     )
 
@@ -89,11 +87,9 @@ def test_model_overrides_apply_without_modifying_yaml() -> None:
 def test_provider_keys_and_model_routing_api(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
     runtime_store = RuntimeConfigStore(settings.runtime_config_path)
-    mock_store = MockStore(settings.mock_state_path)
     app = create_app(
         runner=_DummyRunner(),  # type: ignore[arg-type]
         settings=settings,
-        mock_store=mock_store,
         runtime_config_store=runtime_store,
         telegram_bot=_DummyBot(),  # type: ignore[arg-type]
     )

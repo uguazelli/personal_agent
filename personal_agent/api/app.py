@@ -1,4 +1,4 @@
-"""FastAPI backend exposing chat, HITL approvals, traces, scheduler, and mock state."""
+"""FastAPI backend exposing chat, HITL approvals, traces, scheduler, and settings."""
 
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ from personal_agent.config.models import (
 )
 from personal_agent.config.runtime import RuntimeConfigStore
 from personal_agent.config.settings import Settings, get_settings
-from personal_agent.integrations.mock import MockStore
 from personal_agent.runner import AgentRunner
 from personal_agent.scheduler import AgentScheduler
 from personal_agent.telegram_bot import TelegramBotService
@@ -100,28 +99,19 @@ def _redact_secrets(text: str, settings: Settings, extra_secrets: tuple[str, ...
 def create_app(
     runner: AgentRunner | None = None,
     settings: Settings | None = None,
-    mock_store: MockStore | None = None,
     runtime_config_store: RuntimeConfigStore | None = None,
     telegram_bot: TelegramBotService | None = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application instance.
 
-    Accepts injected ``runner``, ``settings``, ``mock_store``,
-    ``runtime_config_store``, and ``telegram_bot`` for deterministic testing.
+    Accepts injected ``runner``, ``settings``, ``runtime_config_store``,
+    and ``telegram_bot`` for deterministic testing.
     """
     resolved_settings = settings or get_settings()
     resolved_runtime_store = runtime_config_store or RuntimeConfigStore(
         resolved_settings.runtime_config_path
     )
-    resolved_mock_store = (
-        mock_store
-        or getattr(runner, "mock_store", None)
-        or MockStore(resolved_settings.mock_state_path)
-    )
-    resolved_runner = runner or AgentRunner(
-        settings=resolved_settings,
-        mock_store=resolved_mock_store,
-    )
+    resolved_runner = runner or AgentRunner(settings=resolved_settings)
     resolved_telegram_bot = telegram_bot or TelegramBotService(
         runner=resolved_runner,
         config_provider=lambda: resolved_runtime_store.resolve(resolved_settings),
@@ -162,7 +152,6 @@ def create_app(
     # Store dependencies on app.state for inspection/debugging.
     api.state.settings = resolved_settings
     api.state.runtime_config_store = resolved_runtime_store
-    api.state.mock_store = resolved_mock_store
     api.state.runner = resolved_runner
     api.state.scheduler = scheduler
     api.state.telegram_bot = resolved_telegram_bot
@@ -383,14 +372,6 @@ def create_app(
             "telegram_status": resolved_telegram_bot.status(),
             "scheduler": scheduler.status(),
         }
-
-    @api.get("/api/mock-state")
-    async def get_mock_state() -> dict[str, Any]:
-        return resolved_mock_store.load()
-
-    @api.post("/api/mock-state/reset")
-    async def reset_mock_state() -> dict[str, Any]:
-        return resolved_mock_store.reset()
 
     return api
 

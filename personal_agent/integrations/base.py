@@ -1,9 +1,9 @@
 """Domain models and Protocols defining external service adapters.
 
 LangGraph nodes depend only on these Protocols (`EmailClient`, `JobsClient`,
-`JiraClient`). That lets us run everything against JSON-backed mock adapters
-today and swap in Gmail, LinkedIn/job boards, or Jira Cloud later without
-touching graph logic.
+`JiraClient`). Real Gmail, job-board, or Jira Cloud adapters plug in behind
+these contracts without touching graph logic, while `tests/fakes.py` supplies
+in-memory doubles for offline tests.
 """
 
 from __future__ import annotations

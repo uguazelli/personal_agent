@@ -7,9 +7,10 @@ the `Protocol` interfaces in `personal_agent/integrations/base.py`:
 - `JobsClient` (`list_matching_jobs`, `submit_application`)
 - `JiraClient` (`get_my_issues`, `log_worklog`, `get_worklogs_for_date`)
 
-By default, `personal_agent/integrations/mock.py` provides JSON-backed implementations persisted
-at `MOCK_STATE_PATH` (`data/mock_state.json`). You can run every workflow safely
-without touching real inboxes or Jira tickets.
+By default, `personal_agent/integrations/unconfigured.py` provides safe
+`Unconfigured*Client` implementations: reads return `[]` and writes raise
+`IntegrationNotConfiguredError` until you connect real service adapters.
+Offline test doubles live in `tests/fakes.py`.
 
 ## Swapping in Gmail (`EmailClient`)
 
@@ -26,8 +27,7 @@ without touching real inboxes or Jira tickets.
      body) and call `users().drafts().create(userId="me", body=...)`.
    - `send_email(draft)`: call `users().messages().send(...)` and mark the
      original thread read if desired.
-4. Wire your `GmailEmailClient` into `AgentRunner` / `build_supervisor_graph()`
-   in place of `MockEmailClient`.
+4. Wire your `GmailEmailClient` into `AgentRunner(email_client=...)`.
 
 > **Safety tip:** Keep the LangGraph `interrupt()` human-approval gate enabled
 > before `send_email()` runs, and consider calling `create_draft()` first while
@@ -52,7 +52,7 @@ without touching real inboxes or Jira tickets.
    - `get_worklogs_for_date(target_date)`: query worklogs for your assigned
      issues and filter entries authored by `currentUser()` matching
      `target_date` (`YYYY-MM-DD`).
-4. Replace `MockJiraClient` when constructing your graph or runner.
+4. Pass your `JiraCloudClient` into `AgentRunner(jira_client=...)`.
 
 ## Swapping in a Real Jobs Adapter (`JobsClient`)
 
