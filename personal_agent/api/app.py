@@ -1,39 +1,24 @@
-"""FastAPI backend exposing chat, HITL approvals, traces, scheduler, and settings."""
+"""FastAPI backend exposing chat, HITL approvals, runs, webhooks, and scheduler."""
 
 from __future__ import annotations
 
 import hmac
 import logging
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from personal_agent.agents_registry import (
-    AGENT_SPECS,
-    AGENT_SPECS_BY_ID,
-    DEFAULT_PROMPTS,
-    describe_tools,
-    resolve_prompt,
-)
-from personal_agent.config.models import (
-    SUPPORTED_PROVIDERS,
-    RoleModelConfig,
-    load_model_configs,
-)
 from personal_agent.config.runtime import RuntimeConfigStore
 from personal_agent.config.settings import Settings, get_settings
 from personal_agent.runner import AgentRunner
-from personal_agent.scheduler import JOB_SPECS, AgentScheduler, validate_cron_expression
+from personal_agent.scheduler import AgentScheduler
 from personal_agent.telegram_bot import TelegramBotService
 
 logger = logging.getLogger(__name__)
 
-STATIC_DIR = Path(__file__).resolve().parent / "static"
 VALID_TASKS: tuple[Literal["email_jobs", "jira_hours"], ...] = (
     "email_jobs",
     "jira_hours",
@@ -57,52 +42,6 @@ class ResumeRequest(BaseModel):
         ...,
         description="Approval decision payload passed to Command(resume=decision).",
     )
-
-
-class SettingsUpdateRequest(BaseModel):
-    """Payload for updating write-only runtime settings via the dashboard UI."""
-
-    telegram_enabled: bool | None = None
-    telegram_bot_token: str | None = None
-    clear_telegram_bot_token: bool = False
-    telegram_allowed_user_ids: str | None = None
-    scheduler_enabled: bool | None = None
-    timezone: str | None = None
-    openrouter_api_key: str | None = None
-    clear_openrouter_api_key: bool = False
-    openai_api_key: str | None = None
-    clear_openai_api_key: bool = False
-    google_api_key: str | None = None
-    clear_google_api_key: bool = False
-    anthropic_api_key: str | None = None
-    clear_anthropic_api_key: bool = False
-    ollama_base_url: str | None = None
-
-
-class ModelsUpdateRequest(BaseModel):
-    """Payload for saving per-role model routing overrides."""
-
-    models: dict[str, dict[str, Any]] = Field(
-        ...,
-        description="Mapping of role name to {provider, model, temperature, max_tokens?}.",
-    )
-
-
-class AgentUpdateRequest(BaseModel):
-    """Payload for updating a single agent's model routing and/or prompts."""
-
-    models: dict[str, dict[str, Any]] | None = None
-    prompts: dict[str, str] | None = None
-
-
-class TriggersUpdateRequest(BaseModel):
-    """Payload for updating scheduler triggers and optional webhook secret."""
-
-    scheduler_enabled: bool | None = None
-    timezone: str | None = None
-    triggers: list[dict[str, Any]] | None = None
-    webhook_secret: str | None = None
-    clear_webhook_secret: bool = False
 
 
 def _redact_secrets(text: str, settings: Settings, extra_secrets: tuple[str, ...] = ()) -> str:
@@ -192,14 +131,16 @@ def create_app(
             content={"detail": "Internal server error."},
         )
 
-    @api.get("/", include_in_schema=False)
-    async def serve_dashboard() -> FileResponse:
-        index_path = STATIC_DIR / "index.html"
-        if not index_path.is_file():
-            raise HTTPException(status_code=404, detail="Dashboard UI not found.")
-        return FileResponse(index_path, media_type="text/html")
-
-    api.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    @api.get("/")
+    async def root() -> dict[str, Any]:
+        return {
+            "service": "personal-agent",
+            "docs_url": "/docs",
+            "langgraph_server_url": "http://127.0.0.1:2024",
+            "studio_url": "https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024",
+            "agent_chat_ui_url": "https://agentchat.vercel.app/",
+            "graphs": ["supervisor", "email_jobs", "jira"],
+        }
 
     @api.post("/api/chat")
     async def chat(payload: ChatRequest) -> dict[str, Any]:
@@ -270,315 +211,6 @@ def create_app(
                 detail=_redact_secrets(str(exc), resolved_settings),
             ) from exc
 
-    @api.get("/api/models")
-    async def get_models() -> dict[str, Any]:
-        eff = resolved_runtime_store.resolve(resolved_settings)
-        try:
-            configs = load_model_configs(
-                resolved_settings.models_config_path,
-                overrides=eff.model_overrides or None,
-            )
-        except FileNotFoundError as exc:
-            raise HTTPException(
-                status_code=404,
-                detail=_redact_secrets(str(exc), resolved_settings),
-            ) from exc
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=400,
-                detail=_redact_secrets(str(exc), resolved_settings),
-            ) from exc
-
-        return {
-            "models": {role: cfg.model_dump() for role, cfg in configs.items()},
-            "overridden_roles": sorted(
-                role for role in eff.model_overrides if role in configs
-            ),
-            "supported_providers": list(SUPPORTED_PROVIDERS),
-            "scheduler": scheduler.status(),
-            "timezone": eff.timezone,
-            "api_keys_configured": {
-                "openrouter": bool(eff.openrouter_api_key),
-                "google": bool(eff.google_api_key),
-                "anthropic": bool(eff.anthropic_api_key),
-                "openai": bool(eff.openai_api_key),
-            },
-            "ollama_base_url": eff.ollama_base_url,
-        }
-
-    @api.put("/api/models")
-    async def update_models(payload: ModelsUpdateRequest) -> dict[str, Any]:
-        try:
-            base_configs = load_model_configs(resolved_settings.models_config_path)
-        except (FileNotFoundError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-        validated_overrides: dict[str, dict[str, Any]] = {}
-        for role, raw_cfg in payload.models.items():
-            if role not in base_configs:
-                available = ", ".join(sorted(base_configs.keys()))
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Unknown model role {role!r}. Available roles: {available}.",
-                )
-            try:
-                parsed = RoleModelConfig.model_validate(raw_cfg)
-            except Exception as exc:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Invalid config for role {role!r}: {exc}",
-                ) from exc
-            provider = parsed.provider.strip().lower()
-            if provider not in SUPPORTED_PROVIDERS:
-                supported = ", ".join(SUPPORTED_PROVIDERS)
-                raise HTTPException(
-                    status_code=400,
-                    detail=(
-                        f"Unsupported provider {parsed.provider!r} for role {role!r}. "
-                        f"Supported: {supported}."
-                    ),
-                )
-            normalized = parsed.model_copy(
-                update={"provider": provider, "model": parsed.model.strip()}
-            )
-            if normalized != base_configs[role]:
-                validated_overrides[role] = normalized.model_dump()
-
-        resolved_runtime_store.update({"model_overrides": validated_overrides})
-        return await get_models()
-
-    @api.post("/api/models/reset")
-    async def reset_models() -> dict[str, Any]:
-        resolved_runtime_store.reset_model_overrides()
-        return await get_models()
-
-    def _build_agents_payload() -> dict[str, Any]:
-        eff = resolved_runtime_store.resolve(resolved_settings)
-        base_configs = load_model_configs(resolved_settings.models_config_path)
-        active_configs = load_model_configs(
-            resolved_settings.models_config_path,
-            overrides=eff.model_overrides or None,
-        )
-        email_client = getattr(resolved_runner, "email_client", None)
-        jira_client = getattr(resolved_runner, "jira_client", None)
-        agents_out: list[dict[str, Any]] = []
-        for spec in AGENT_SPECS:
-            roles_out = [
-                {
-                    "role": role,
-                    **active_configs[role].model_dump(),
-                    "default": base_configs[role].model_dump(),
-                    "overridden": role in eff.model_overrides,
-                }
-                for role in spec.model_roles
-                if role in active_configs
-            ]
-            prompts_out = [
-                {
-                    "key": key,
-                    "content": resolve_prompt(key, eff.prompt_overrides),
-                    "default": DEFAULT_PROMPTS[key],
-                    "overridden": key in eff.prompt_overrides,
-                }
-                for key in spec.prompt_keys
-            ]
-            tools_out = (
-                describe_tools(spec, email_client=email_client, jira_client=jira_client)
-                if email_client is not None and jira_client is not None
-                else []
-            )
-            agents_out.append(
-                {
-                    "id": spec.id,
-                    "name": spec.name,
-                    "description": spec.description,
-                    "hitl_gated": spec.hitl_gated,
-                    "model_roles": roles_out,
-                    "prompts": prompts_out,
-                    "tools": tools_out,
-                }
-            )
-        return {
-            "agents": agents_out,
-            "supported_providers": list(SUPPORTED_PROVIDERS),
-            "api_keys_configured": {
-                "openrouter": bool(eff.openrouter_api_key),
-                "google": bool(eff.google_api_key),
-                "anthropic": bool(eff.anthropic_api_key),
-                "openai": bool(eff.openai_api_key),
-            },
-        }
-
-    def _build_triggers_payload() -> dict[str, Any]:
-        eff = resolved_runtime_store.resolve(resolved_settings)
-        sched_status = scheduler.status()
-        webhooks = [
-            {
-                "id": f"webhook_{task}",
-                "task": task,
-                "method": "POST",
-                "path": f"/api/webhooks/{task}",
-                "secret_configured": bool(eff.webhook_secret),
-            }
-            for task in VALID_TASKS
-        ]
-        return {
-            "scheduler": sched_status,
-            "triggers": sched_status["jobs"],
-            "webhooks": webhooks,
-            "webhook_secret_configured": bool(eff.webhook_secret),
-        }
-
-    @api.get("/api/agents")
-    async def list_agents() -> dict[str, Any]:
-        return _build_agents_payload()
-
-    @api.put("/api/agents/{agent_id}")
-    async def update_agent(agent_id: str, payload: AgentUpdateRequest) -> dict[str, Any]:
-        spec = AGENT_SPECS_BY_ID.get(agent_id)
-        if spec is None:
-            raise HTTPException(status_code=404, detail=f"Unknown agent {agent_id!r}.")
-
-        eff = resolved_runtime_store.resolve(resolved_settings)
-        base_configs = load_model_configs(resolved_settings.models_config_path)
-        new_model_overrides = dict(eff.model_overrides)
-        new_prompt_overrides = dict(eff.prompt_overrides)
-
-        if payload.models:
-            for role, raw_cfg in payload.models.items():
-                if role not in spec.model_roles:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Role {role!r} does not belong to agent {agent_id!r}.",
-                    )
-                try:
-                    parsed = RoleModelConfig.model_validate(raw_cfg)
-                except Exception as exc:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Invalid config for role {role!r}: {exc}",
-                    ) from exc
-                provider = parsed.provider.strip().lower()
-                if provider not in SUPPORTED_PROVIDERS:
-                    supported = ", ".join(SUPPORTED_PROVIDERS)
-                    raise HTTPException(
-                        status_code=400,
-                        detail=(
-                            f"Unsupported provider {parsed.provider!r} for role {role!r}. "
-                            f"Supported: {supported}."
-                        ),
-                    )
-                normalized = parsed.model_copy(
-                    update={"provider": provider, "model": parsed.model.strip()}
-                )
-                if normalized != base_configs[role]:
-                    new_model_overrides[role] = normalized.model_dump()
-                else:
-                    new_model_overrides.pop(role, None)
-
-        if payload.prompts:
-            for key, raw_prompt in payload.prompts.items():
-                if key not in spec.prompt_keys:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Prompt {key!r} does not belong to agent {agent_id!r}.",
-                    )
-                cleaned = raw_prompt.strip()
-                if not cleaned or cleaned == DEFAULT_PROMPTS[key]:
-                    new_prompt_overrides.pop(key, None)
-                else:
-                    new_prompt_overrides[key] = cleaned
-
-        resolved_runtime_store.update(
-            {
-                "model_overrides": new_model_overrides,
-                "prompt_overrides": new_prompt_overrides,
-            }
-        )
-        return _build_agents_payload()
-
-    @api.post("/api/agents/{agent_id}/reset")
-    async def reset_agent(agent_id: str) -> dict[str, Any]:
-        spec = AGENT_SPECS_BY_ID.get(agent_id)
-        if spec is None:
-            raise HTTPException(status_code=404, detail=f"Unknown agent {agent_id!r}.")
-        eff = resolved_runtime_store.resolve(resolved_settings)
-        new_model_overrides = {
-            k: v for k, v in eff.model_overrides.items() if k not in spec.model_roles
-        }
-        new_prompt_overrides = {
-            k: v for k, v in eff.prompt_overrides.items() if k not in spec.prompt_keys
-        }
-        resolved_runtime_store.update(
-            {
-                "model_overrides": new_model_overrides,
-                "prompt_overrides": new_prompt_overrides,
-            }
-        )
-        return _build_agents_payload()
-
-    @api.get("/api/triggers")
-    async def get_triggers() -> dict[str, Any]:
-        return _build_triggers_payload()
-
-    @api.put("/api/triggers")
-    async def update_triggers(payload: TriggersUpdateRequest) -> dict[str, Any]:
-        eff = resolved_runtime_store.resolve(resolved_settings)
-        valid_job_ids = {spec["id"]: spec for spec in JOB_SPECS}
-        new_overrides = dict(eff.trigger_overrides)
-
-        if payload.triggers is not None:
-            for item in payload.triggers:
-                job_id = str(item.get("id") or "").strip()
-                if job_id not in valid_job_ids:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Unknown trigger id {job_id!r}.",
-                    )
-                default_spec = valid_job_ids[job_id]
-                raw_cron = str(item.get("cron") or default_spec["cron"])
-                try:
-                    cron = validate_cron_expression(raw_cron)
-                except ValueError as exc:
-                    raise HTTPException(status_code=400, detail=str(exc)) from exc
-                enabled = bool(item.get("enabled", default_spec["enabled"]))
-                raw_prompt = item.get("prompt")
-                prompt = (
-                    raw_prompt.strip()
-                    if isinstance(raw_prompt, str) and raw_prompt.strip()
-                    else default_spec["prompt"]
-                )
-                if (
-                    enabled == default_spec["enabled"]
-                    and cron == default_spec["cron"]
-                    and prompt == default_spec["prompt"]
-                ):
-                    new_overrides.pop(job_id, None)
-                else:
-                    entry: dict[str, Any] = {"enabled": enabled, "cron": cron}
-                    if prompt != default_spec["prompt"]:
-                        entry["prompt"] = prompt
-                    new_overrides[job_id] = entry
-
-        patch: dict[str, Any] = {"trigger_overrides": new_overrides}
-        if payload.scheduler_enabled is not None:
-            patch["scheduler_enabled"] = payload.scheduler_enabled
-        if payload.timezone is not None and payload.timezone.strip():
-            patch["timezone"] = payload.timezone.strip()
-        if payload.clear_webhook_secret:
-            patch["clear_webhook_secret"] = True
-        elif payload.webhook_secret and payload.webhook_secret.strip():
-            patch["webhook_secret"] = payload.webhook_secret.strip()
-
-        resolved_runtime_store.update(patch)
-        updated = resolved_runtime_store.resolve(resolved_settings)
-        scheduler.reconfigure(
-            enabled=updated.scheduler_enabled,
-            timezone=updated.timezone,
-            trigger_overrides=updated.trigger_overrides,
-        )
-        return _build_triggers_payload()
-
     @api.post("/api/webhooks/{task}")
     async def trigger_webhook(
         task: str,
@@ -620,50 +252,6 @@ def create_app(
     @api.get("/api/scheduler")
     async def get_scheduler_status() -> dict[str, Any]:
         return scheduler.status()
-
-    @api.get("/api/settings")
-    async def get_runtime_settings() -> dict[str, Any]:
-        return {
-            **resolved_runtime_store.public_view(resolved_settings),
-            "telegram_status": resolved_telegram_bot.status(),
-            "scheduler": scheduler.status(),
-        }
-
-    @api.put("/api/settings")
-    async def update_runtime_settings(payload: SettingsUpdateRequest) -> dict[str, Any]:
-        previous = resolved_runtime_store.resolve(resolved_settings)
-        try:
-            resolved_runtime_store.update(payload.model_dump(exclude_unset=True))
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=400,
-                detail=_redact_secrets(
-                    str(exc),
-                    resolved_settings,
-                    extra_secrets=(
-                        previous.telegram_bot_token,
-                        payload.telegram_bot_token or "",
-                    ),
-                ),
-            ) from exc
-
-        effective = resolved_runtime_store.resolve(resolved_settings)
-        if (
-            effective.scheduler_enabled != previous.scheduler_enabled
-            or effective.timezone != previous.timezone
-        ):
-            scheduler.reconfigure(
-                enabled=effective.scheduler_enabled,
-                timezone=effective.timezone,
-                trigger_overrides=effective.trigger_overrides,
-            )
-
-        await resolved_telegram_bot.restart()
-        return {
-            **resolved_runtime_store.public_view(resolved_settings),
-            "telegram_status": resolved_telegram_bot.status(),
-            "scheduler": scheduler.status(),
-        }
 
     return api
 

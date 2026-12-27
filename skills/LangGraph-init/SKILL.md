@@ -25,9 +25,9 @@ an existing project follows the evolving standard.
 - **Package Manager:** `uv` (`ghcr.io/astral-sh/uv:latest` inside Docker; `uv.lock` committed for frozen builds; `[tool.uv] package = false`)
 - **Agent Framework:** `langgraph`, `langgraph-checkpoint-sqlite`, `aiosqlite`, `langchain-core`, `langchain-openai`
 - **Multi-Model Routing:** **OpenRouter** by default (`ChatOpenAI(base_url="https://openrouter.ai/api/v1")`), configured declaratively per role in `config/models.yaml`, with optional extras (`gemini`, `anthropic`, `ollama`) loaded lazily
-- **Web & Scheduler:** `fastapi`, `uvicorn[standard]`, `apscheduler<4`, zero-build modular vanilla HTML/CSS/JS dashboard (`api/static/{index.html,styles.css,app.js}`)
+- **Web, UI & Scheduler:** `fastapi`, `uvicorn[standard]`, `apscheduler<4`, plus `langgraph-cli[inmem]` (`studio` service on port `2024`) for **LangGraph Studio** and **Agent Chat UI** (no custom static frontend to maintain)
 - **Config & Validation:** `pydantic`, `pydantic-settings`, `pyyaml`, `python-dotenv`
-- **Quality & Testing (dev group):** `pytest`, `pytest-asyncio`, `httpx`, `ruff`
+- **Quality & Testing (dev group):** `langgraph-cli[inmem]`, `pytest`, `pytest-asyncio`, `httpx`, `ruff`
 
 ---
 
@@ -38,7 +38,8 @@ an existing project follows the evolving standard.
 ├── AGENTS.md                         # Rules for coding agents (Docker, specs, living skill)
 ├── README.md                         # Quick-start & links to docs/, specs/, skills/
 ├── Dockerfile                        # python:3.11-slim + uv frozen install
-├── docker-compose.yml                # Named data volume, /tmp caches, --reload
+├── docker-compose.yml                # app (8000) + studio (2024), named data volume, /tmp caches
+├── langgraph.json                    # LangGraph CLI manifest for Studio / Agent Chat UI
 ├── pyproject.toml                    # Dependencies, pytest, ruff, pyrefly config
 ├── uv.lock
 ├── .env.example                      # Documented env vars (never commit .env)
@@ -62,6 +63,7 @@ an existing project follows the evolving standard.
 │   ├── __init__.py
 │   ├── state.py                      # Pure TypedDict states + Annotated reducers + helpers
 │   ├── agents_registry.py            # Single source of truth for agent prompts, roles & tools
+│   ├── studio.py                     # langgraph dev entrypoint (graphs compiled with checkpointer=None)
 │   ├── runner.py                     # Async SQLite checkpointer + execution wrapper
 │   ├── scheduler.py                  # APScheduler cron triggers (1 file, editable 5-field cron)
 │   ├── telegram_bot.py               # Optional Telegram polling entry point (1 file)
@@ -86,11 +88,7 @@ an existing project follows the evolving standard.
 │   │       └── graph.py              # ~35-50 lines of StateGraph wiring (one screen)
 │   └── api/
 │       ├── __init__.py
-│       ├── app.py                    # FastAPI factory create_app() + /static mount + app
-│       └── static/                   # Zero-build modular approval & trace dashboard
-│           ├── index.html            # Semantic app shell + anti-FOUC theme script
-│           ├── styles.css            # light-dark() design tokens & responsive layout
-│           └── app.js                # Hash router, theme controller & API state layer
+│       └── app.py                    # FastAPI JSON API factory create_app() + discovery GET /
 └── tests/                            # Flat test folder (easy to scan)
     ├── __init__.py
     ├── test_models.py
@@ -162,7 +160,7 @@ docker compose run --rm app pytest -v
 - **Deterministic Tests:** inject stub LLMs, `tmp_path` SQLite, and in-memory fakes from `tests/fakes.py` so `pytest` never makes network calls or requires API keys.
 - **Secrets:** never commit `.env` or return API keys/tokens in API responses, UI fields, or logs (only booleans like `api_keys_configured` / `telegram_bot_token_configured`). UI-managed runtime overrides (Telegram, LLM provider API keys, and per-role `model_overrides`) belong in gitignored `data/runtime_config.json` inside the persistent Docker volume (`write-only` secrets: blank input preserves existing, explicit `clear_<secret>` clears) — `.env` is optional when defaults suffice.
 - **Channel Allowlists:** messaging entry points (e.g., Telegram) must fail closed — an empty or unlisted user-ID allowlist denies all commands and approval callbacks.
-- **Zero-Build Modern Theming:** serve modular `api/static/{index.html,styles.css,app.js}` via FastAPI `StaticFiles` at `/static`; ship `<meta name="color-scheme" content="light dark">`, a tiny inline FOUC-prevention script reading `localStorage`, CSS `light-dark()` tokens with `@media (prefers-color-scheme: dark)` fallback and `@media (forced-colors: active)` safe borders, a 1-click quick toggle in the shell footer, and a 3-state System/Light/Dark control in Settings (synced via `storage` events).
+- **Off-the-Shelf Agent UI (`langgraph dev`):** export compiled graphs (with `checkpointer=None`) from `studio.py` via `langgraph.json`, run `langgraph dev --host 0.0.0.0 --port 2024 --no-browser` as a `studio` Compose service, and connect either **LangGraph Studio** (`https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024`) or **Agent Chat UI** (`https://agentchat.vercel.app/`) instead of maintaining a custom frontend.
 
 ---
 
@@ -177,6 +175,7 @@ docker compose run --rm app pytest -v
 ---
 
 ## 7. Changelog / Evolution
+- **v1.8.0 (2026-12-26) — Spec 008:** Removed custom `api/static/` dashboard UI and replaced with `langgraph.json` + `studio.py` + `studio` Compose service (`langgraph dev` on port `2024`) so **LangGraph Studio** and **Agent Chat UI** can connect directly; `GET /` now returns a JSON discovery payload.
 - **v1.7.0 (2026-12-25) — Spec 007:** Added `agents_registry.py` as the single source of truth for agent prompts, model roles, and bound tools (exposing editable `prompt_overrides` and fixing `safe_model_label()` to respect `model_overrides`). Split dashboard config into **Agents** (prompts/tools/models) and **Triggers** (editable 5-field cron schedules + optional write-only secret `POST /api/webhooks/{task}`), removing accidental sidebar/empty-state quick triggers.
 - **v1.6.0 (2026-12-25) — Spec 006:** Removed runtime `MockStore`, `mock_state.json`, `/api/mock-state` endpoints, and mock UI panels. Replaced with `integrations/unconfigured.py` defaults (quiet `[]` reads, explicit `IntegrationNotConfiguredError` writes), direct client injection on `AgentRunner`, and test-only doubles in `tests/fakes.py`.
 - **v1.5.1 (2026-12-24) — Spec 005:** Extended `data/runtime_config.json` convention to include write-only LLM provider API keys, `ollama_base_url`, and per-role `model_overrides` (making `.env` optional), plus `static/favicon.svg`.

@@ -5,7 +5,8 @@ A **LangGraph Personal Agent** running strictly inside **Docker Compose** (zero 
 - Jira daily worklog proposals with deterministic Python guardrails
 - Multi-model routing via **OpenRouter** (`config/models.yaml`)
 - **Human-in-the-Loop (HITL)** approvals via LangGraph `interrupt()` before every external write
-- Lightweight FastAPI dashboard & optional APScheduler weekday cron runs
+- FastAPI JSON API, APScheduler weekday cron runs, and optional Telegram bot
+- **LangGraph Studio** & **Agent Chat UI** via `langgraph dev` (port `2024`)
 
 ## Quick Start (Docker Compose Only)
 
@@ -18,7 +19,13 @@ docker compose up --build --watch
 
 Docker Compose Watch automatically reloads Python changes (`uvicorn --reload`), syncs/restarts on `config/` YAML changes, and rebuilds the image when `pyproject.toml`, `uv.lock`, or `Dockerfile` changes.
 
-Open `http://127.0.0.1:8000` in your browser to chat with the supervisor, trigger workflows, approve/edit/reject drafts, inspect node-by-node traces, and view mock state changes.
+## URLs
+
+- **LangGraph Studio (visual debugger & HITL `interrupt()`):** [https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024](https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024)
+- **Agent Chat UI (chat-first, no account required):** [https://agentchat.vercel.app/](https://agentchat.vercel.app/) — connect to `http://127.0.0.1:2024` (graph ID: `supervisor`)
+- **LangGraph Server health check:** [http://127.0.0.1:2024/ok](http://127.0.0.1:2024/ok)
+- **FastAPI OpenAPI docs (chat, runs, triggers, webhooks):** [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+- **FastAPI discovery JSON:** [http://127.0.0.1:8000/](http://127.0.0.1:8000/)
 
 ## Development & Verification
 

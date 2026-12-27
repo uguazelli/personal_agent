@@ -12,6 +12,7 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --dev --no-install-project
 
+COPY langgraph.json ./
 COPY config/ ./config/
 COPY personal_agent/ ./personal_agent/
 COPY tests/ ./tests/

@@ -39,5 +39,22 @@ services:
             - "**/__pycache__"
     command: ["uvicorn", "personal_agent.api.app:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
 
+  studio:
+    build: .
+    ports:
+      - "2024:2024"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ./langgraph.json:/app/langgraph.json
+      - ./personal_agent:/app/personal_agent
+      - ./config:/app/config
+      - agent_data:/app/data
+    command: ["langgraph", "dev", "--host", "0.0.0.0", "--port", "2024", "--no-browser"]
+
 volumes:
   agent_data:

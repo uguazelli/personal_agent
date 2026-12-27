@@ -8,7 +8,7 @@ A **LangGraph Personal Agent** built primarily for **learning agent architecture
 - Jira daily worklog proposals
 - Multi-model routing via **OpenRouter** (role-based config in `config/models.yaml`)
 - **Human-in-the-Loop (HITL)** approval via LangGraph `interrupt()` before every external side effect
-- Lightweight FastAPI dashboard & APScheduler background runs
+- FastAPI JSON API & APScheduler background runs (UI via LangGraph Studio / Agent Chat UI on port `2024`)
 
 ## Non-Negotiable Rules
 
@@ -67,6 +67,7 @@ If a spec does not change the standard, explicitly write `Skill Impact: None` in
 - `personal_agent/` — main Python package:
   - `state.py` — pure LangGraph state schemas & trace reducer
   - `agents_registry.py` — single source of truth for agent metadata, default prompts, and tool inspection
+  - `studio.py` — `langgraph dev` entrypoint exporting compiled graphs without custom checkpointers (referenced by `langgraph.json`)
   - `runner.py` — async SQLite checkpointer & `AgentRunner`
   - `scheduler.py` — APScheduler cron jobs with editable 5-field cron overrides (plus optional notification callback)
   - `telegram_bot.py` — optional single-file Telegram long-polling entry point (fail-closed allowlist + HITL inline buttons)
@@ -74,6 +75,7 @@ If a spec does not change the standard, explicitly write `Skill Impact: None` in
   - `integrations/` — `Protocol` interfaces and default unconfigured adapters (real adapters plug in here)
   - `tools/` — reusable `@tool` factories (`email.py`, `jira.py`, one file per tool domain)
   - `graphs/` — `supervisor.py` (with `ToolNode` read-only chat loop) and 2-file subgraphs (`email_jobs/`, `jira/`)
-  - `api/` — FastAPI app and modular zero-build dashboard UI (`static/index.html`, `static/styles.css`, `static/app.js`, `static/favicon.svg`)
+  - `api/` — FastAPI JSON API (`app.py`); interactive UI is served externally via LangGraph Studio or Agent Chat UI against `langgraph dev` on port `2024`
+- `langgraph.json` — LangGraph CLI manifest exporting `supervisor`, `email_jobs`, and `jira`
 - `tests/` — flat deterministic pytest suite
 - `.devcontainer/` — VS Code Dev Container attached to Docker Compose

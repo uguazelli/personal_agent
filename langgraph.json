@@ -1,0 +1,9 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "supervisor": "./personal_agent/studio.py:graph",
+    "email_jobs": "./personal_agent/studio.py:email_jobs_graph",
+    "jira": "./personal_agent/studio.py:jira_graph"
+  },
+  "env": ".env"
+}

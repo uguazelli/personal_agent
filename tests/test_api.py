@@ -34,42 +34,36 @@ def _build_test_client(tmp_path: Path):
     return app, settings, email_client
 
 
-def test_dashboard_models_and_mock_endpoints_removed(tmp_path: Path) -> None:
-    app, settings, email_client = _build_test_client(tmp_path)
+def test_root_discovery_and_removed_ui_endpoints(tmp_path: Path) -> None:
+    app, _settings, email_client = _build_test_client(tmp_path)
     with TestClient(app) as client:
-        # GET /
-        dash = client.get("/")
-        assert dash.status_code == 200
-        assert "text/html" in dash.headers["content-type"]
-        assert '<meta name="color-scheme" content="light dark"' in dash.text
-        assert "/static/styles.css" in dash.text
-        assert "/static/app.js" in dash.text
+        # GET / returns JSON discovery payload (custom static UI removed)
+        root = client.get("/")
+        assert root.status_code == 200
+        assert root.headers["content-type"].startswith("application/json")
+        root_body = root.json()
+        assert root_body["docs_url"] == "/docs"
+        assert root_body["langgraph_server_url"] == "http://127.0.0.1:2024"
+        assert "supervisor" in root_body["graphs"]
 
-        # GET /static/styles.css and /static/app.js
-        css_resp = client.get("/static/styles.css")
-        assert css_resp.status_code == 200
-        assert "text/css" in css_resp.headers["content-type"]
-        assert "light-dark(" in css_resp.text
-
-        js_resp = client.get("/static/app.js")
-        assert js_resp.status_code == 200
-        assert "javascript" in js_resp.headers["content-type"]
-        assert "THEME_STORAGE_KEY" in js_resp.text
-
-        # GET /api/models (must never leak API key value)
-        models_resp = client.get("/api/models")
-        assert models_resp.status_code == 200
-        models_body = models_resp.json()
-        assert settings.openrouter_api_key not in models_resp.text
-        assert {"supervisor", "triage", "writer", "jira_planner", "chat"}.issubset(
-            models_body["models"].keys()
-        )
-        assert models_body["scheduler"]["enabled"] is False
-        assert models_body["api_keys_configured"]["openrouter"] is True
-
-        # Removed mock endpoints return 404
-        assert client.get("/api/mock-state").status_code == 404
+        # Removed static UI and UI-only config APIs return 404
+        for removed in (
+            "/static/index.html",
+            "/static/styles.css",
+            "/static/app.js",
+            "/api/models",
+            "/api/agents",
+            "/api/triggers",
+            "/api/settings",
+            "/api/mock-state",
+        ):
+            assert client.get(removed).status_code == 404
         assert client.post("/api/mock-state/reset").status_code == 404
+
+        # GET /api/scheduler still works
+        sched_resp = client.get("/api/scheduler")
+        assert sched_resp.status_code == 200
+        assert sched_resp.json()["enabled"] is False
 
         # Trigger email_jobs, approve one email, verify fake client recorded it
         chat_resp = client.post("/api/chat", json={"message": "Check my inbox and jobs"})

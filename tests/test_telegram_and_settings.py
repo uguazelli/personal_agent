@@ -7,9 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fastapi.testclient import TestClient
 
-from personal_agent.api.app import create_app
 from personal_agent.config.runtime import RuntimeConfigStore, parse_allowed_user_ids
 from personal_agent.config.settings import Settings
 from personal_agent.telegram_bot import TelegramBotService, format_approval_message
@@ -130,73 +128,6 @@ def test_runtime_config_store_write_only_secrets(tmp_path: Path) -> None:
     store.update({"clear_telegram_bot_token": True})
     assert store.resolve(settings).telegram_bot_token == ""
     assert store.public_view(settings)["telegram_bot_token_configured"] is False
-
-
-def test_settings_api_endpoints_never_leak_secrets(tmp_path: Path) -> None:
-    settings = _make_settings(tmp_path)
-    runtime_store = RuntimeConfigStore(settings.runtime_config_path)
-    runner = FakeRunner()
-
-    restarts = 0
-
-    class FakeBot:
-        async def start(self) -> None:
-            pass
-
-        async def stop(self) -> None:
-            pass
-
-        async def restart(self) -> None:
-            nonlocal restarts
-            restarts += 1
-
-        async def notify_run(self, _run: dict[str, Any]) -> None:
-            pass
-
-        def status(self) -> dict[str, Any]:
-            cfg = runtime_store.resolve(settings)
-            return {
-                "enabled": cfg.telegram_enabled,
-                "running": False,
-                "configured": bool(cfg.telegram_bot_token and cfg.allowed_user_ids),
-                "token_configured": bool(cfg.telegram_bot_token),
-                "allowed_user_count": len(cfg.allowed_user_ids),
-                "last_error": None,
-            }
-
-    app = create_app(
-        runner=runner,  # type: ignore[arg-type]
-        settings=settings,
-        runtime_config_store=runtime_store,
-        telegram_bot=FakeBot(),  # type: ignore[arg-type]
-    )
-
-    with TestClient(app) as client:
-        resp = client.get("/api/settings")
-        assert resp.status_code == 200
-        assert "env-secret-token" not in resp.text
-        assert "sk-openrouter-secret-value" not in resp.text
-        assert resp.json()["telegram_bot_token_configured"] is True
-
-        put_resp = client.put(
-            "/api/settings",
-            json={
-                "telegram_enabled": True,
-                "telegram_bot_token": "999:super-secret-new-token",
-                "telegram_allowed_user_ids": "42,99",
-            },
-        )
-        assert put_resp.status_code == 200
-        assert "999:super-secret-new-token" not in put_resp.text
-        assert put_resp.json()["telegram_allowed_user_count"] == 2
-        assert restarts == 1
-
-        bad_resp = client.put(
-            "/api/settings",
-            json={"telegram_allowed_user_ids": "abc"},
-        )
-        assert bad_resp.status_code == 400
-        assert "999:super-secret-new-token" not in bad_resp.text
 
 
 @pytest.mark.asyncio
