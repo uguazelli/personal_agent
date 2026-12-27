@@ -30,13 +30,14 @@ from pydantic import BaseModel
 from personal_agent.agents_registry import resolve_prompt
 from personal_agent.config.models import get_llm, invoke_structured, safe_model_label
 from personal_agent.config.settings import Settings, get_settings
+from personal_agent.graphs.email_job_watch import build_email_job_watch_graph
 from personal_agent.graphs.email_jobs import build_email_jobs_graph
 from personal_agent.graphs.jira import build_jira_graph
 from personal_agent.integrations.base import EmailClient, JiraClient, JobsClient
 from personal_agent.state import AgentState, make_trace_entry
 from personal_agent.tools import build_email_tools, build_jira_tools
 
-IntentLiteral = Literal["email_jobs", "jira_hours", "direct_chat"]
+IntentLiteral = Literal["email_jobs", "email_job_watch", "jira_hours", "direct_chat"]
 
 
 class SupervisorRoute(BaseModel):
@@ -54,6 +55,8 @@ def build_supervisor_graph(
     checkpointer: Any | None = None,
     llm_factory: Callable[[str], BaseChatModel] | None = None,
     settings: Settings | None = None,
+    is_email_seen: Callable[[str], bool] | None = None,
+    mark_emails_seen: Callable[[list[str]], None] | None = None,
     model_overrides_provider: Callable[[], dict[str, Any]] | None = None,
     prompt_overrides_provider: Callable[[], dict[str, str]] | None = None,
 ):
@@ -68,6 +71,15 @@ def build_supervisor_graph(
         jobs_client=jobs_client,
         llm_factory=resolve_llm,
         settings=active_settings,
+        model_overrides_provider=model_overrides_provider,
+        prompt_overrides_provider=prompt_overrides_provider,
+    )
+    email_job_watch_subgraph = build_email_job_watch_graph(
+        email_client=email_client,
+        llm_factory=resolve_llm,
+        settings=active_settings,
+        is_seen=is_email_seen,
+        mark_seen=mark_emails_seen,
         model_overrides_provider=model_overrides_provider,
         prompt_overrides_provider=prompt_overrides_provider,
     )
@@ -88,7 +100,7 @@ def build_supervisor_graph(
     async def classify_intent(state: AgentState) -> dict[str, Any]:
         """Route via forced_intent (scheduler) or the supervisor LLM role."""
         forced = state.get("forced_intent")
-        if forced in ("email_jobs", "jira_hours", "direct_chat"):
+        if forced in ("email_jobs", "email_job_watch", "jira_hours", "direct_chat"):
             return {
                 "intent": forced,
                 "trace": [
@@ -126,6 +138,8 @@ def build_supervisor_graph(
         intent = state.get("intent")
         if intent == "email_jobs":
             return "email_jobs"
+        if intent == "email_job_watch":
+            return "email_job_watch"
         if intent == "jira_hours":
             return "jira_hours"
         return "direct_chat"
@@ -175,6 +189,7 @@ def build_supervisor_graph(
     builder = StateGraph(AgentState)
     builder.add_node("classify_intent", classify_intent)
     builder.add_node("email_jobs", email_jobs_subgraph)
+    builder.add_node("email_job_watch", email_job_watch_subgraph)
     builder.add_node("jira_hours", jira_subgraph)
     builder.add_node("direct_chat", direct_chat)
     builder.add_node("direct_chat_tools", ToolNode(chat_tools))
@@ -185,6 +200,7 @@ def build_supervisor_graph(
         route_by_intent,
         {
             "email_jobs": "email_jobs",
+            "email_job_watch": "email_job_watch",
             "jira_hours": "jira_hours",
             "direct_chat": "direct_chat",
         },
@@ -196,6 +212,7 @@ def build_supervisor_graph(
     )
     builder.add_edge("direct_chat_tools", "direct_chat")
     builder.add_edge("email_jobs", END)
+    builder.add_edge("email_job_watch", END)
     builder.add_edge("jira_hours", END)
 
     return builder.compile(checkpointer=checkpointer)

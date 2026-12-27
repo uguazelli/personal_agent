@@ -15,18 +15,19 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from personal_agent.config.models import get_llm
 from personal_agent.config.runtime import RuntimeConfigStore
 from personal_agent.config.settings import get_settings
+from personal_agent.graphs.email_job_watch import build_email_job_watch_graph
 from personal_agent.graphs.email_jobs import build_email_jobs_graph
 from personal_agent.graphs.jira import build_jira_graph
 from personal_agent.graphs.supervisor import build_supervisor_graph
+from personal_agent.integrations.imap_email import build_default_email_client
 from personal_agent.integrations.unconfigured import (
-    UnconfiguredEmailClient,
     UnconfiguredJiraClient,
     UnconfiguredJobsClient,
 )
 
 _settings = get_settings()
 _runtime_store = RuntimeConfigStore(_settings.runtime_config_path)
-_email_client = UnconfiguredEmailClient()
+_email_client = build_default_email_client(_settings)
 _jobs_client = UnconfiguredJobsClient()
 _jira_client = UnconfiguredJiraClient()
 
@@ -63,6 +64,15 @@ graph = build_supervisor_graph(
 email_jobs_graph = build_email_jobs_graph(
     email_client=_email_client,
     jobs_client=_jobs_client,
+    checkpointer=None,
+    llm_factory=_resolve_llm,
+    settings=_settings,
+    model_overrides_provider=_model_overrides,
+    prompt_overrides_provider=_prompt_overrides,
+)
+
+email_job_watch_graph = build_email_job_watch_graph(
+    email_client=_email_client,
     checkpointer=None,
     llm_factory=_resolve_llm,
     settings=_settings,

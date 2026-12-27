@@ -45,6 +45,14 @@ class Settings(BaseSettings):
     telegram_bot_token: str = ""
     telegram_allowed_user_ids: str = ""
 
+    # Optional IMAP email reader settings (for real inbox checks)
+    imap_host: str = ""
+    imap_port: int = 993
+    imap_username: str = ""
+    imap_password: str = ""
+    imap_mailbox: str = "INBOX"
+    imap_lookback_days: int = 2
+
 
 def get_settings() -> Settings:
     """Load and return current application settings."""

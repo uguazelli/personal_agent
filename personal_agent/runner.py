@@ -29,14 +29,14 @@ from personal_agent.config.runtime import RuntimeConfigStore
 from personal_agent.config.settings import Settings, get_settings
 from personal_agent.graphs.supervisor import build_supervisor_graph
 from personal_agent.integrations.base import EmailClient, JiraClient, JobsClient
+from personal_agent.integrations.imap_email import build_default_email_client
 from personal_agent.integrations.unconfigured import (
-    UnconfiguredEmailClient,
     UnconfiguredJiraClient,
     UnconfiguredJobsClient,
 )
 from personal_agent.state import utc_now_iso
 
-ScheduledTask = Literal["email_jobs", "jira_hours"]
+ScheduledTask = Literal["email_jobs", "email_job_watch", "jira_hours"]
 
 _META_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS runs_meta (
@@ -46,6 +46,13 @@ CREATE TABLE IF NOT EXISTS runs_meta (
     status TEXT NOT NULL,
     assistant_message TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL
+)
+"""
+
+_NOTIFIED_EMAILS_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS notified_emails (
+    email_id TEXT PRIMARY KEY,
+    seen_at TEXT NOT NULL
 )
 """
 
@@ -63,7 +70,7 @@ class AgentRunner:
         runtime_config_store: RuntimeConfigStore | None = None,
     ) -> None:
         self.settings = settings or get_settings()
-        self.email_client: EmailClient = email_client or UnconfiguredEmailClient()
+        self.email_client: EmailClient = email_client or build_default_email_client(self.settings)
         self.jobs_client: JobsClient = jobs_client or UnconfiguredJobsClient()
         self.jira_client: JiraClient = jira_client or UnconfiguredJiraClient()
         self.runtime_config_store = runtime_config_store or RuntimeConfigStore(
@@ -74,6 +81,8 @@ class AgentRunner:
         self._checkpointer: AsyncSqliteSaver | None = None
         self._meta_conn: aiosqlite.Connection | None = None
         self._graph: Any | None = None
+        self._seen_email_ids: set[str] = set()
+        self._pending_seen_ids: list[str] = []
 
     async def startup(self) -> None:
         """Open SQLite checkpointer & metadata table and compile the supervisor graph."""
@@ -94,7 +103,10 @@ class AgentRunner:
             meta_conn.row_factory = aiosqlite.Row
             await meta_conn.execute("PRAGMA busy_timeout = 5000")
             await meta_conn.execute(_META_SCHEMA_SQL)
+            await meta_conn.execute(_NOTIFIED_EMAILS_SCHEMA_SQL)
             await meta_conn.commit()
+            async with meta_conn.execute("SELECT email_id FROM notified_emails") as cursor:
+                self._seen_email_ids = {str(row[0]) for row in await cursor.fetchall()}
         except Exception:
             await exit_stack.aclose()
             raise
@@ -120,6 +132,8 @@ class AgentRunner:
             checkpointer=checkpointer,
             llm_factory=llm_factory,
             settings=self.settings,
+            is_email_seen=self._is_email_seen,
+            mark_emails_seen=self._mark_emails_seen,
             model_overrides_provider=lambda: self.runtime_config_store.resolve(
                 self.settings
             ).model_overrides,
@@ -140,6 +154,27 @@ class AgentRunner:
         self._graph = None
         if exit_stack is not None:
             await exit_stack.aclose()
+
+    def _is_email_seen(self, email_id: str) -> bool:
+        return email_id in self._seen_email_ids
+
+    def _mark_emails_seen(self, email_ids: list[str]) -> None:
+        for email_id in email_ids:
+            if email_id and email_id not in self._seen_email_ids:
+                self._seen_email_ids.add(email_id)
+                self._pending_seen_ids.append(email_id)
+
+    async def _flush_seen_emails(self) -> None:
+        if not self._pending_seen_ids or self._meta_conn is None:
+            return
+        now = utc_now_iso()
+        batch = [(eid, now) for eid in self._pending_seen_ids]
+        self._pending_seen_ids.clear()
+        await self._meta_conn.executemany(
+            "INSERT OR IGNORE INTO notified_emails (email_id, seen_at) VALUES (?, ?)",
+            batch,
+        )
+        await self._meta_conn.commit()
 
     def _ensure_started(self) -> None:
         if self._graph is None or self._meta_conn is None:
@@ -226,6 +261,8 @@ class AgentRunner:
             "assistant_message": assistant_message,
             "trace": list(values.get("trace") or []),
             "pending_interrupt": pending_interrupt,
+            "should_notify": bool(values.get("should_notify", False)),
+            "opportunities": list(values.get("opportunities") or []),
             "updated_at": updated_at or (meta or {}).get("updated_at") or utc_now_iso(),
         }
 
@@ -248,6 +285,7 @@ class AgentRunner:
             "assistant_message": "",
         }
         await self._graph.ainvoke(initial_state, config=config)
+        await self._flush_seen_emails()
         snapshot = await self._graph.aget_state(config)
         now = utc_now_iso()
         response = self._build_response(resolved_thread_id, snapshot, updated_at=now)
@@ -282,16 +320,17 @@ class AgentRunner:
         prompt: str | None = None,
     ) -> dict[str, Any]:
         """Launch a scheduled workflow bypassing LLM intent classification."""
-        if task not in ("email_jobs", "jira_hours"):
+        if task not in ("email_jobs", "email_job_watch", "jira_hours"):
             raise ValueError(
-                f"Unsupported scheduled task '{task}'. Expected 'email_jobs' or 'jira_hours'."
+                f"Unsupported scheduled task '{task}'. "
+                "Expected 'email_jobs', 'email_job_watch', or 'jira_hours'."
             )
-        default_prompt = (
-            "Scheduled run: triage unread emails and review matching jobs."
-            if task == "email_jobs"
-            else "Scheduled run: propose daily Jira worklogs."
-        )
-        effective_prompt = (prompt or "").strip() or default_prompt
+        default_prompts = {
+            "email_jobs": "Scheduled run: triage unread emails and review matching jobs.",
+            "email_job_watch": "Scheduled run: check unread emails for new job opportunities.",
+            "jira_hours": "Scheduled run: propose daily Jira worklogs.",
+        }
+        effective_prompt = (prompt or "").strip() or default_prompts[task]
         return await self._start_run_internal(
             message=effective_prompt,
             thread_id=None,

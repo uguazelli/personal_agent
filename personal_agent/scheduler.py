@@ -19,7 +19,7 @@ from personal_agent.config.settings import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
-ScheduledTask = Literal["email_jobs", "jira_hours"]
+ScheduledTask = Literal["email_jobs", "email_job_watch", "jira_hours"]
 
 JOB_SPECS: tuple[dict[str, Any], ...] = (
     {
@@ -29,6 +29,15 @@ JOB_SPECS: tuple[dict[str, Any], ...] = (
         "cron": "0 9 * * mon-fri",
         "schedule": "Mon-Fri 09:00",
         "prompt": "Scheduled run: triage unread emails and review matching jobs.",
+        "enabled": True,
+    },
+    {
+        "id": "email_job_watch_3x",
+        "name": "Job Opportunity Email Watch (3x/day)",
+        "task": "email_job_watch",
+        "cron": "0 7,11,16 * * *",
+        "schedule": "Daily 07:00, 11:00, 16:00",
+        "prompt": "Scheduled run: check unread emails for new job opportunities.",
         "enabled": True,
     },
     {
@@ -119,6 +128,12 @@ class AgentScheduler:
         try:
             run = await self.runner.trigger_scheduled(task, prompt=prompt)
             if self._on_run_complete is not None and isinstance(run, dict):
+                if task == "email_job_watch" and not run.get("should_notify"):
+                    logger.info(
+                        "Scheduled job %s found no new job opportunities; skipping notification",
+                        job_id,
+                    )
+                    return
                 await self._on_run_complete(run)
         except Exception:
             logger.exception("Scheduled job %s (task=%s) failed", job_id, task)

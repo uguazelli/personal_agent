@@ -175,6 +175,7 @@ docker compose run --rm app pytest -v
 ---
 
 ## 7. Changelog / Evolution
+- **v1.9.0 (2026-12-27) — Spec 009:** Added read-only `integrations/imap_email.py` (`ImapEmailClient` using stdlib `imaplib` + `email`) and `graphs/email_job_watch/` subgraph (2-file pattern, SQLite `notified_emails` deduplication, cost-aware LLM skip when empty, silent-when-empty 3x/day cron, rich HTML Telegram alert formatting).
 - **v1.8.0 (2026-12-26) — Spec 008:** Removed custom `api/static/` dashboard UI and replaced with `langgraph.json` + `studio.py` + `studio` Compose service (`langgraph dev` on port `2024`) so **LangGraph Studio** and **Agent Chat UI** can connect directly; `GET /` now returns a JSON discovery payload.
 - **v1.7.0 (2026-12-25) — Spec 007:** Added `agents_registry.py` as the single source of truth for agent prompts, model roles, and bound tools (exposing editable `prompt_overrides` and fixing `safe_model_label()` to respect `model_overrides`). Split dashboard config into **Agents** (prompts/tools/models) and **Triggers** (editable 5-field cron schedules + optional write-only secret `POST /api/webhooks/{task}`), removing accidental sidebar/empty-state quick triggers.
 - **v1.6.0 (2026-12-25) — Spec 006:** Removed runtime `MockStore`, `mock_state.json`, `/api/mock-state` endpoints, and mock UI panels. Replaced with `integrations/unconfigured.py` defaults (quiet `[]` reads, explicit `IntegrationNotConfiguredError` writes), direct client injection on `AgentRunner`, and test-only doubles in `tests/fakes.py`.

@@ -15,6 +15,7 @@ LangGraph concepts taught in this module:
 
 from __future__ import annotations
 
+import html
 import logging
 from collections.abc import Callable
 from typing import Any
@@ -103,6 +104,7 @@ class TelegramBotService:
             application = Application.builder().token(cfg.telegram_bot_token).build()
             application.add_handler(CommandHandler(["start", "help"], self._cmd_help))
             application.add_handler(CommandHandler("emails", self._cmd_emails))
+            application.add_handler(CommandHandler("watch", self._cmd_watch))
             application.add_handler(CommandHandler("jira", self._cmd_jira))
             application.add_handler(CommandHandler("pending", self._cmd_pending))
             application.add_handler(CallbackQueryHandler(self._on_callback))
@@ -165,31 +167,52 @@ class TelegramBotService:
         """Push a scheduled run result (or approval card) to all allowed users."""
         if not self._running or self._app is None:
             return
+        if run.get("intent") == "email_job_watch" and not run.get("should_notify"):
+            return
         cfg = self._current_config()
-        text, reply_markup = self._render_run_message(run)
+        text, reply_markup, parse_mode = self._render_run_message_with_mode(run)
         for user_id in cfg.allowed_user_ids:
             try:
-                await self._app.bot.send_message(
-                    chat_id=user_id,
-                    text=text,
-                    reply_markup=reply_markup,
-                )
+                kwargs: dict[str, Any] = {
+                    "chat_id": user_id,
+                    "text": text,
+                    "reply_markup": reply_markup,
+                }
+                if parse_mode is not None:
+                    kwargs["parse_mode"] = parse_mode
+                await self._app.bot.send_message(**kwargs)
             except Exception:
                 logger.exception("Failed to notify Telegram user_id=%s", user_id)
 
     def _render_run_message(self, run: dict[str, Any]) -> tuple[str, Any | None]:
         """Format a run dict as Telegram text plus optional Approve/Reject keyboard."""
+        text, reply_markup, _ = self._render_run_message_with_mode(run)
+        return text, reply_markup
+
+    def _render_run_message_with_mode(
+        self,
+        run: dict[str, Any],
+    ) -> tuple[str, Any | None, str | None]:
+        """Format a run dict as Telegram text, optional keyboard, and parse mode."""
         if run.get("status") == "waiting_approval" and run.get("pending_interrupt"):
             text = format_approval_message(run)
             short_id = self._register_callback_thread(str(run["thread_id"]))
             keyboard = _build_approval_keyboard(short_id)
-            return text, keyboard
+            return text, keyboard, None
+        if run.get("intent") == "email_job_watch" and run.get("opportunities"):
+            return format_job_opportunities_html(run), None, "HTML"
         msg = str(run.get("assistant_message") or "Run completed.")
-        return _truncate(msg), None
+        return _truncate(msg), None, None
 
     async def _reply_run(self, update: Any, run: dict[str, Any]) -> None:
-        text, reply_markup = self._render_run_message(run)
-        await update.effective_message.reply_text(text=text, reply_markup=reply_markup)
+        text, reply_markup, parse_mode = self._render_run_message_with_mode(run)
+        kwargs: dict[str, Any] = {
+            "text": text,
+            "reply_markup": reply_markup,
+        }
+        if parse_mode is not None:
+            kwargs["parse_mode"] = parse_mode
+        await update.effective_message.reply_text(**kwargs)
 
     async def _cmd_help(self, update: Any, _context: Any) -> None:
         user_id = update.effective_user.id if update.effective_user else None
@@ -202,6 +225,7 @@ class TelegramBotService:
             "Personal Agent is ready.\n\n"
             "Commands:\n"
             "/emails — Check emails & job leads\n"
+            "/watch — Scan unread emails for job opportunities\n"
             "/jira — Propose today's Jira worklogs\n"
             "/pending — Show items waiting for approval\n"
             "Or send any message to chat with the supervisor."
@@ -213,6 +237,14 @@ class TelegramBotService:
             await update.effective_message.reply_text("Unauthorized.")
             return
         run = await self.runner.trigger_scheduled("email_jobs")
+        await self._reply_run(update, run)
+
+    async def _cmd_watch(self, update: Any, _context: Any) -> None:
+        user_id = update.effective_user.id if update.effective_user else None
+        if not self._is_authorized(user_id):
+            await update.effective_message.reply_text("Unauthorized.")
+            return
+        run = await self.runner.trigger_scheduled("email_job_watch")
         await self._reply_run(update, run)
 
     async def _cmd_jira(self, update: Any, _context: Any) -> None:
@@ -283,6 +315,56 @@ class TelegramBotService:
             await query.edit_message_text(text=_truncate(msg), reply_markup=None)
         except (KeyError, ValueError) as exc:
             await query.edit_message_text(text=_truncate(f"Could not resume: {exc}"))
+
+
+def format_job_opportunities_html(run: dict[str, Any]) -> str:
+    """Render detected job opportunities as a clean, scannable Telegram HTML card."""
+    opportunities = list(run.get("opportunities") or [])
+    count = len(opportunities)
+    title_label = "New Job Opportunity" if count == 1 else "New Job Opportunities"
+    badge_label = "1 match" if count == 1 else f"{count} matches"
+
+    divider = "━━━━━━━━━━━━━━━━━━"
+    blocks = [f"💼 <b>{title_label}</b>  ·  <code>{badge_label}</code>"]
+
+    for item in opportunities:
+        raw_score = int(item.get("score") or 0)
+        score = max(0, min(100, raw_score))
+        filled = round(score / 10)
+        bar = "▰" * filled + "▱" * (10 - filled)
+        if score >= 85:
+            tier = "🔥 Strong Match"
+        elif score >= 65:
+            tier = "✨ Good Match"
+        else:
+            tier = "👀 Worth a Look"
+
+        role = html.escape(str(item.get("role") or item.get("subject") or "Role unspecified"))
+        company = html.escape(str(item.get("company") or "Company not specified"))
+        sender = html.escape(str(item.get("sender") or ""))
+        subject = html.escape(str(item.get("subject") or ""))
+        reason = html.escape(str(item.get("reason") or ""))
+
+        card_lines = [
+            divider,
+            f"{tier}  ·  <b>{score}/100</b>  <code>{bar}</code>",
+            f"<b>{role}</b>",
+            f"🏢 {company}",
+        ]
+        meta_lines: list[str] = []
+        if sender:
+            meta_lines.append(f"<i>From:</i> {sender}")
+        if subject:
+            meta_lines.append(f"<i>Subject:</i> {subject}")
+        if reason:
+            meta_lines.append(f"<i>Why:</i> {reason}")
+        if meta_lines:
+            card_lines.append("")
+            card_lines.extend(meta_lines)
+        blocks.append("\n".join(card_lines))
+
+    blocks.append(divider)
+    return _truncate("\n\n".join(blocks))
 
 
 def format_approval_message(run: dict[str, Any]) -> str:

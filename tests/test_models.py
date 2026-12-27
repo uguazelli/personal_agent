@@ -114,7 +114,7 @@ async def test_scheduler_starts_with_weekday_jobs_and_invalid_tz_fallback() -> N
         assert status["enabled"] is True
         assert status["running"] is True
         job_ids = {job["id"] for job in status["jobs"]}
-        assert job_ids == {"email_jobs_morning", "jira_hours_eod"}
+        assert job_ids == {"email_jobs_morning", "email_job_watch_3x", "jira_hours_eod"}
         assert all(job["next_run_time"] is not None for job in status["jobs"])
     finally:
         scheduler.stop()

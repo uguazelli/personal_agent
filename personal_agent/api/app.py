@@ -19,8 +19,9 @@ from personal_agent.telegram_bot import TelegramBotService
 
 logger = logging.getLogger(__name__)
 
-VALID_TASKS: tuple[Literal["email_jobs", "jira_hours"], ...] = (
+VALID_TASKS: tuple[Literal["email_jobs", "email_job_watch", "jira_hours"], ...] = (
     "email_jobs",
+    "email_job_watch",
     "jira_hours",
 )
 
@@ -139,7 +140,7 @@ def create_app(
             "langgraph_server_url": "http://127.0.0.1:2024",
             "studio_url": "https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024",
             "agent_chat_ui_url": "https://agentchat.vercel.app/",
-            "graphs": ["supervisor", "email_jobs", "jira"],
+            "graphs": ["supervisor", "email_jobs", "email_job_watch", "jira"],
         }
 
     @api.post("/api/chat")
@@ -200,9 +201,13 @@ def create_app(
                 status_code=400,
                 detail=f"Invalid task {task!r}. Expected one of: {', '.join(VALID_TASKS)}.",
             )
-        typed_task: Literal["email_jobs", "jira_hours"] = (
-            "email_jobs" if task == "email_jobs" else "jira_hours"
-        )
+        typed_task: Literal["email_jobs", "email_job_watch", "jira_hours"]
+        if task == "email_jobs":
+            typed_task = "email_jobs"
+        elif task == "email_job_watch":
+            typed_task = "email_job_watch"
+        else:
+            typed_task = "jira_hours"
         try:
             return await resolved_runner.trigger_scheduled(typed_task)
         except ValueError as exc:
@@ -238,9 +243,13 @@ def create_app(
                 ) from exc
             if isinstance(body_json, dict) and isinstance(body_json.get("message"), str):
                 custom_prompt = body_json["message"].strip() or None
-        typed_task: Literal["email_jobs", "jira_hours"] = (
-            "email_jobs" if task == "email_jobs" else "jira_hours"
-        )
+        typed_task: Literal["email_jobs", "email_job_watch", "jira_hours"]
+        if task == "email_jobs":
+            typed_task = "email_jobs"
+        elif task == "email_job_watch":
+            typed_task = "email_job_watch"
+        else:
+            typed_task = "jira_hours"
         try:
             return await resolved_runner.trigger_scheduled(typed_task, prompt=custom_prompt)
         except ValueError as exc:

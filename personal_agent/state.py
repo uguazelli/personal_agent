@@ -29,6 +29,8 @@ class AgentState(TypedDict, total=False):
     source: str
     forced_intent: str | None
     intent: str | None
+    should_notify: bool
+    opportunities: list[dict[str, Any]]
     assistant_message: str
 
 
@@ -45,6 +47,19 @@ class EmailJobsState(TypedDict, total=False):
     draft_items: list[dict[str, Any]]
     approval_decision: dict[str, Any] | None
     executed_actions: list[dict[str, Any]]
+    assistant_message: str
+
+
+class EmailJobWatchState(TypedDict, total=False):
+    """State schema for the scheduled Email Job Opportunity Watcher subgraph."""
+
+    messages: Annotated[list[AnyMessage], add_messages]
+    trace: Annotated[list[dict[str, Any]], append_trace]
+    source: str
+    emails: list[dict[str, Any]]
+    unseen_emails: list[dict[str, Any]]
+    opportunities: list[dict[str, Any]]
+    should_notify: bool
     assistant_message: str
 
 
