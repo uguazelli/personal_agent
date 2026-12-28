@@ -12,6 +12,7 @@ from personal_agent.config.settings import (
     Settings,
     get_settings,
     load_profile,
+    parse_allowed_user_ids,
 )
 
 __all__ = [
@@ -23,5 +24,6 @@ __all__ = [
     "invoke_structured",
     "load_model_configs",
     "load_profile",
+    "parse_allowed_user_ids",
     "safe_model_label",
 ]

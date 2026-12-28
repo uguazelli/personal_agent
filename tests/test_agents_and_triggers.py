@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 
 from personal_agent.api.app import create_app
-from personal_agent.config.runtime import RuntimeConfigStore
 from personal_agent.config.settings import Settings
 from personal_agent.runner import AgentRunner
 from tests.fakes import FakeEmailClient
@@ -27,34 +26,27 @@ class _FakeStructuredLLM:
         return AIMessage(content=json.dumps(self.payload))
 
 
-def _build_client(tmp_path: Path):
+def _build_client(tmp_path: Path, *, webhook_secret: str = ""):
     settings = Settings(
         openrouter_api_key="sk-or-test-secret",
         sqlite_db_path=str(tmp_path / "checkpoints.db"),
-        runtime_config_path=str(tmp_path / "runtime_config.json"),
         models_config_path="config/models.yaml",
         profile_config_path="config/profile.yaml",
         scheduler_enabled=False,
         timezone="UTC",
+        webhook_secret=webhook_secret,
     )
-    runtime_store = RuntimeConfigStore(settings.runtime_config_path)
     llm = _FakeStructuredLLM({"decisions": []})
     runner = AgentRunner(
         settings=settings,
         email_client=FakeEmailClient(emails=[]),
         llm_factory=lambda _role: llm,
-        runtime_config_store=runtime_store,
     )
-    app = create_app(
-        runner=runner,
-        settings=settings,
-        runtime_config_store=runtime_store,
-    )
-    return app, runtime_store
+    return create_app(runner=runner, settings=settings)
 
 
 def test_root_returns_api_discovery_instead_of_html(tmp_path: Path) -> None:
-    app, _ = _build_client(tmp_path)
+    app = _build_client(tmp_path)
     with TestClient(app) as client:
         resp = client.get("/")
         assert resp.status_code == 200
@@ -65,10 +57,8 @@ def test_root_returns_api_discovery_instead_of_html(tmp_path: Path) -> None:
 
 
 def test_webhooks_auth_and_validation(tmp_path: Path) -> None:
-    app, runtime_store = _build_client(tmp_path)
+    app = _build_client(tmp_path, webhook_secret="super-secret-webhook-token")
     with TestClient(app) as client:
-        runtime_store.update({"webhook_secret": "super-secret-webhook-token"})
-
         assert client.post("/api/webhooks/email_job_watch").status_code == 401
         assert (
             client.post(
@@ -80,11 +70,9 @@ def test_webhooks_auth_and_validation(tmp_path: Path) -> None:
         ok_hook = client.post(
             "/api/webhooks/email_job_watch",
             headers={"X-Webhook-Token": "super-secret-webhook-token"},
-            json={"message": "Triggered from external webhook."},
         )
         assert ok_hook.status_code == 200
-        assert ok_hook.json()["source"] == "scheduler"
-        assert ok_hook.json()["intent"] == "email_job_watch"
+        assert ok_hook.json()["source"] == "webhook"
 
         for invalid in ("email_jobs", "jira_hours", "unknown"):
             assert (
@@ -95,5 +83,8 @@ def test_webhooks_auth_and_validation(tmp_path: Path) -> None:
                 == 400
             )
 
-        runtime_store.update({"clear_webhook_secret": True})
-        assert client.post("/api/webhooks/email_job_watch").status_code == 200
+    open_app = _build_client(tmp_path / "open", webhook_secret="")
+    with TestClient(open_app) as client:
+        resp = client.post("/api/webhooks/email_job_watch")
+        assert resp.status_code == 200
+        assert resp.json()["source"] == "webhook"

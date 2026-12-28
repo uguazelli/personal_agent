@@ -39,10 +39,8 @@ class RoleModelConfig(BaseModel):
 
 def load_model_configs(
     path: str | Path | None = None,
-    *,
-    overrides: dict[str, Any] | None = None,
 ) -> dict[str, RoleModelConfig]:
-    """Load per-role model configurations from YAML, applying optional overrides.
+    """Load per-role model configurations from YAML.
 
     Accepts either a top-level `roles:` mapping or a flat role-to-config mapping.
     """
@@ -58,30 +56,18 @@ def load_model_configs(
     if not isinstance(roles_section, dict) or not roles_section:
         raise ValueError(f"No role definitions found in {config_path}")
 
-    configs = {
+    return {
         role_name: RoleModelConfig.model_validate(role_cfg)
         for role_name, role_cfg in roles_section.items()
     }
-    if overrides:
-        for role_name, override_cfg in overrides.items():
-            if role_name not in configs:
-                continue
-            validated = (
-                override_cfg
-                if isinstance(override_cfg, RoleModelConfig)
-                else RoleModelConfig.model_validate(override_cfg)
-            )
-            configs[role_name] = validated
-    return configs
 
 
 def _get_role_config(
     role: str,
     *,
     path: str | Path | None = None,
-    overrides: dict[str, Any] | None = None,
 ) -> RoleModelConfig:
-    configs = load_model_configs(path, overrides=overrides)
+    configs = load_model_configs(path)
     if role not in configs:
         available = ", ".join(sorted(configs.keys()))
         raise ValueError(f"Unknown model role '{role}'. Available roles: {available}")
@@ -92,22 +78,19 @@ def get_model_label(
     role: str,
     *,
     path: str | Path | None = None,
-    overrides: dict[str, Any] | None = None,
 ) -> str:
     """Return a concise `provider:model` label for traces and logs."""
-    cfg = _get_role_config(role, path=path, overrides=overrides)
+    cfg = _get_role_config(role, path=path)
     return f"{cfg.provider.strip().lower()}:{cfg.model}"
 
 
 def safe_model_label(
     role: str,
     path: str | Path | None = None,
-    *,
-    overrides: dict[str, Any] | None = None,
 ) -> str:
     """Return a display label for a role's configured model without crashing."""
     try:
-        return get_model_label(role, path=path, overrides=overrides)
+        return get_model_label(role, path=path)
     except Exception:
         return role
 
@@ -168,7 +151,6 @@ def get_llm(
     role: str,
     *,
     settings: Settings | None = None,
-    overrides: dict[str, Any] | None = None,
 ) -> BaseChatModel:
     """Instantiate the configured LangChain chat model for `role`.
 
@@ -179,7 +161,6 @@ def get_llm(
     cfg = _get_role_config(
         role,
         path=active_settings.models_config_path,
-        overrides=overrides,
     )
     provider = cfg.provider.strip().lower()
 

@@ -42,7 +42,6 @@ class _FakeStructuredLLM:
 def _make_settings(tmp_path: Path) -> Settings:
     return Settings(
         sqlite_db_path=str(tmp_path / "checkpoints.db"),
-        runtime_config_path=str(tmp_path / "runtime_config.json"),
         models_config_path="config/models.yaml",
         profile_config_path="config/profile.yaml",
         scheduler_enabled=False,
@@ -158,7 +157,7 @@ async def test_runner_persists_seen_emails_and_notifies_once(tmp_path: Path) -> 
     )
     await runner.startup()
     try:
-        first = await runner.trigger_scheduled("email_job_watch")
+        first = await runner.run_watch(source="scheduler")
         assert first["should_notify"] is True
         assert len(first["opportunities"]) == 1
         opp = first["opportunities"][0]
@@ -168,7 +167,7 @@ async def test_runner_persists_seen_emails_and_notifies_once(tmp_path: Path) -> 
         assert "Staff AI Engineer" in first["assistant_message"]
 
         # Second run sees the persisted SQLite records and skips LLM entirely.
-        second = await runner.trigger_scheduled("email_job_watch")
+        second = await runner.run_watch(source="scheduler")
         assert second["should_notify"] is False
         assert second["opportunities"] == []
         assert llm.calls == 1
@@ -222,14 +221,11 @@ async def test_scheduler_spec_3x_daily_and_suppresses_silent_notify(tmp_path: Pa
         def __init__(self, should_notify: bool) -> None:
             self.should_notify = should_notify
 
-        async def trigger_scheduled(
-            self, task: str, *, prompt: str | None = None
-        ) -> dict[str, Any]:
+        async def run_watch(self, *, source: str = "scheduler") -> dict[str, Any]:
             return {
-                "intent": task,
+                "source": source,
                 "should_notify": self.should_notify,
                 "assistant_message": "ok",
-                "prompt": prompt,
             }
 
     async def _on_complete(run: dict[str, Any]) -> None:
@@ -240,7 +236,7 @@ async def test_scheduler_spec_3x_daily_and_suppresses_silent_notify(tmp_path: Pa
         settings=_make_settings(tmp_path),
         on_run_complete=_on_complete,
     )
-    await silent_scheduler._run_job("email_job_watch_3x", "email_job_watch")
+    await silent_scheduler._run_job()
     assert notified == []
 
     alert_scheduler = AgentScheduler(
@@ -248,7 +244,7 @@ async def test_scheduler_spec_3x_daily_and_suppresses_silent_notify(tmp_path: Pa
         settings=_make_settings(tmp_path),
         on_run_complete=_on_complete,
     )
-    await alert_scheduler._run_job("email_job_watch_3x", "email_job_watch")
+    await alert_scheduler._run_job()
     assert len(notified) == 1
 
 

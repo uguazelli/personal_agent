@@ -2,7 +2,7 @@
 
 LangGraph concepts taught in this module:
 - **Multi-Channel Entry Point**: Telegram calls the exact same `AgentRunner`
-  (`trigger_scheduled("email_job_watch")`) as FastAPI and APScheduler without
+  (`run_watch(source="telegram")`) as FastAPI and APScheduler without
   modifying the graph or any node.
 - **Silent-When-Empty Alerts**: Scheduled watcher notifications skip sending
   when `should_notify` is False so your phone only pings on real job leads.
@@ -15,10 +15,9 @@ from __future__ import annotations
 
 import html
 import logging
-from collections.abc import Callable
 from typing import Any
 
-from personal_agent.config.runtime import EffectiveRuntimeConfig
+from personal_agent.config.settings import Settings, get_settings, parse_allowed_user_ids
 
 logger = logging.getLogger(__name__)
 
@@ -36,22 +35,22 @@ class TelegramBotService:
     def __init__(
         self,
         runner: Any,
-        config_provider: Callable[[], EffectiveRuntimeConfig],
+        settings: Settings | None = None,
     ) -> None:
         self.runner = runner
-        self.config_provider = config_provider
+        self.settings = settings or get_settings()
         self._app: Any | None = None
         self._running = False
         self._last_error: str | None = None
 
-    def _current_config(self) -> EffectiveRuntimeConfig:
-        return self.config_provider()
+    def _allowed_user_ids(self) -> tuple[int, ...]:
+        return parse_allowed_user_ids(self.settings.telegram_allowed_user_ids)
 
     def _is_authorized(self, user_id: int | None) -> bool:
         """Fail-closed allowlist check."""
         if user_id is None:
             return False
-        allowed = self._current_config().allowed_user_ids
+        allowed = self._allowed_user_ids()
         if not allowed:
             logger.warning("Telegram allowlist is empty; denying user_id=%s", user_id)
             return False
@@ -59,17 +58,17 @@ class TelegramBotService:
 
     async def start(self) -> None:
         """Start Telegram polling when enabled, token is set, and allowlist is non-empty."""
-        cfg = self._current_config()
         self._last_error = None
+        allowed = self._allowed_user_ids()
 
-        if not cfg.telegram_enabled:
+        if not self.settings.telegram_enabled:
             logger.info("Telegram bot disabled; skipping start")
             return
-        if not cfg.telegram_bot_token:
+        if not self.settings.telegram_bot_token:
             self._last_error = "Missing TELEGRAM_BOT_TOKEN."
             logger.warning("Telegram bot enabled but token is missing")
             return
-        if not cfg.allowed_user_ids:
+        if not allowed:
             self._last_error = "Missing TELEGRAM_ALLOWED_USER_IDS (fail-closed)."
             logger.warning("Telegram bot enabled but allowlist is empty")
             return
@@ -80,7 +79,7 @@ class TelegramBotService:
             from telegram import BotCommand
             from telegram.ext import Application, CommandHandler
 
-            application = Application.builder().token(cfg.telegram_bot_token).build()
+            application = Application.builder().token(self.settings.telegram_bot_token).build()
             application.add_handler(CommandHandler(["start", "help"], self._cmd_help))
             application.add_handler(
                 CommandHandler("scan_job_emails", self._cmd_scan_job_emails)
@@ -98,12 +97,9 @@ class TelegramBotService:
 
             self._app = application
             self._running = True
-            logger.info(
-                "Telegram bot started (allowed_users=%d)",
-                len(cfg.allowed_user_ids),
-            )
+            logger.info("Telegram bot started (allowed_users=%d)", len(allowed))
         except Exception as exc:
-            self._last_error = _redact_token(str(exc), cfg.telegram_bot_token)
+            self._last_error = _redact_token(str(exc), self.settings.telegram_bot_token)
             self._app = None
             self._running = False
             logger.exception("Failed to start Telegram bot: %s", self._last_error)
@@ -126,20 +122,15 @@ class TelegramBotService:
         except Exception:
             logger.exception("Error while stopping Telegram bot")
 
-    async def restart(self) -> None:
-        """Reload the Telegram bot with the latest effective runtime configuration."""
-        await self.stop()
-        await self.start()
-
     def status(self) -> dict[str, Any]:
         """Return a secret-free status snapshot."""
-        cfg = self._current_config()
+        allowed = self._allowed_user_ids()
         return {
-            "enabled": cfg.telegram_enabled,
+            "enabled": self.settings.telegram_enabled,
             "running": self._running,
-            "configured": bool(cfg.telegram_bot_token and cfg.allowed_user_ids),
-            "token_configured": bool(cfg.telegram_bot_token),
-            "allowed_user_count": len(cfg.allowed_user_ids),
+            "configured": bool(self.settings.telegram_bot_token and allowed),
+            "token_configured": bool(self.settings.telegram_bot_token),
+            "allowed_user_count": len(allowed),
             "last_error": self._last_error,
         }
 
@@ -149,14 +140,10 @@ class TelegramBotService:
             return
         if not run.get("should_notify"):
             return
-        cfg = self._current_config()
         text, parse_mode = self._render_run_message_with_mode(run)
-        for user_id in cfg.allowed_user_ids:
+        for user_id in self._allowed_user_ids():
             try:
-                kwargs: dict[str, Any] = {
-                    "chat_id": user_id,
-                    "text": text,
-                }
+                kwargs: dict[str, Any] = {"chat_id": user_id, "text": text}
                 if parse_mode is not None:
                     kwargs["parse_mode"] = parse_mode
                 await self._app.bot.send_message(**kwargs)
@@ -201,7 +188,7 @@ class TelegramBotService:
         if not self._is_authorized(user_id):
             await update.effective_message.reply_text("Unauthorized.")
             return
-        run = await self.runner.trigger_scheduled("email_job_watch")
+        run = await self.runner.run_watch(source="telegram")
         await self._reply_run(update, run)
 
 

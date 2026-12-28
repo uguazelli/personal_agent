@@ -1,4 +1,4 @@
-"""FastAPI backend exposing runs, triggers, webhooks, and scheduler status."""
+"""FastAPI backend exposing triggers, webhooks, and scheduler status."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from typing import Any, Literal
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from personal_agent.config.runtime import RuntimeConfigStore
 from personal_agent.config.settings import Settings, get_settings
 from personal_agent.runner import AgentRunner
 from personal_agent.scheduler import AgentScheduler
@@ -21,7 +20,7 @@ logger = logging.getLogger(__name__)
 VALID_TASKS: tuple[Literal["email_job_watch"], ...] = ("email_job_watch",)
 
 
-def _redact_secrets(text: str, settings: Settings, extra_secrets: tuple[str, ...] = ()) -> str:
+def _redact_secrets(text: str, settings: Settings) -> str:
     """Ensure API key / token values never appear in error messages or responses."""
     sanitized = text
     for secret in (
@@ -30,7 +29,7 @@ def _redact_secrets(text: str, settings: Settings, extra_secrets: tuple[str, ...
         settings.anthropic_api_key,
         settings.openai_api_key,
         settings.telegram_bot_token,
-        *extra_secrets,
+        settings.webhook_secret,
     ):
         if secret and len(secret) >= 4:
             sanitized = sanitized.replace(secret, "[REDACTED]")
@@ -40,36 +39,23 @@ def _redact_secrets(text: str, settings: Settings, extra_secrets: tuple[str, ...
 def create_app(
     runner: AgentRunner | None = None,
     settings: Settings | None = None,
-    runtime_config_store: RuntimeConfigStore | None = None,
     telegram_bot: TelegramBotService | None = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application instance.
 
-    Accepts injected ``runner``, ``settings``, ``runtime_config_store``,
-    and ``telegram_bot`` for deterministic testing.
+    Accepts injected ``runner``, ``settings``, and ``telegram_bot`` for
+    deterministic testing.
     """
     resolved_settings = settings or get_settings()
-    resolved_runtime_store = runtime_config_store or RuntimeConfigStore(
-        resolved_settings.runtime_config_path
-    )
     resolved_runner = runner or AgentRunner(settings=resolved_settings)
     resolved_telegram_bot = telegram_bot or TelegramBotService(
         runner=resolved_runner,
-        config_provider=lambda: resolved_runtime_store.resolve(resolved_settings),
-    )
-
-    initial_effective = resolved_runtime_store.resolve(resolved_settings)
-    scheduler_settings = resolved_settings.model_copy(
-        update={
-            "scheduler_enabled": initial_effective.scheduler_enabled,
-            "timezone": initial_effective.timezone,
-        }
+        settings=resolved_settings,
     )
     scheduler = AgentScheduler(
         runner=resolved_runner,
-        settings=scheduler_settings,
+        settings=resolved_settings,
         on_run_complete=resolved_telegram_bot.notify_run,
-        trigger_overrides=initial_effective.trigger_overrides,
     )
 
     @asynccontextmanager
@@ -91,9 +77,7 @@ def create_app(
         lifespan=lifespan,
     )
 
-    # Store dependencies on app.state for inspection/debugging.
     api.state.settings = resolved_settings
-    api.state.runtime_config_store = resolved_runtime_store
     api.state.runner = resolved_runner
     api.state.scheduler = scheduler
     api.state.telegram_bot = resolved_telegram_bot
@@ -115,43 +99,21 @@ def create_app(
             "docs_url": "/docs",
             "langgraph_server_url": "http://127.0.0.1:2024",
             "studio_url": "https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024",
-            "agent_chat_ui_url": "https://agentchat.vercel.app/",
             "graphs": ["email_job_watch"],
         }
 
-    @api.get("/api/runs")
-    async def list_runs() -> list[dict[str, Any]]:
-        return await resolved_runner.list_runs()
-
-    @api.get("/api/runs/{thread_id}")
-    async def get_run(thread_id: str) -> dict[str, Any]:
-        run = await resolved_runner.get_run(thread_id)
-        if run is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Run not found for thread_id={thread_id!r}.",
-            )
-        return run
-
     @api.post("/api/trigger/{task}")
-    async def trigger_scheduled(task: str) -> dict[str, Any]:
+    async def trigger_watch(task: str) -> dict[str, Any]:
         if task not in VALID_TASKS:
             raise HTTPException(
                 status_code=400,
                 detail=f"Invalid task {task!r}. Expected one of: {', '.join(VALID_TASKS)}.",
             )
-        try:
-            return await resolved_runner.trigger_scheduled("email_job_watch")
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=400,
-                detail=_redact_secrets(str(exc), resolved_settings),
-            ) from exc
+        return await resolved_runner.run_watch(source="api")
 
     @api.post("/api/webhooks/{task}")
     async def trigger_webhook(
         task: str,
-        request: Request,
         x_webhook_token: str | None = Header(default=None, alias="X-Webhook-Token"),
     ) -> dict[str, Any]:
         if task not in VALID_TASKS:
@@ -159,32 +121,11 @@ def create_app(
                 status_code=400,
                 detail=f"Invalid task {task!r}. Expected one of: {', '.join(VALID_TASKS)}.",
             )
-        eff = resolved_runtime_store.resolve(resolved_settings)
-        if eff.webhook_secret:
+        if resolved_settings.webhook_secret:
             provided = (x_webhook_token or "").strip()
-            if not provided or not hmac.compare_digest(provided, eff.webhook_secret):
+            if not provided or not hmac.compare_digest(provided, resolved_settings.webhook_secret):
                 raise HTTPException(status_code=401, detail="Invalid or missing webhook token.")
-        custom_prompt: str | None = None
-        raw_body = await request.body()
-        if raw_body:
-            try:
-                body_json = await request.json()
-            except Exception as exc:
-                raise HTTPException(
-                    status_code=400, detail="Webhook body must be valid JSON."
-                ) from exc
-            if isinstance(body_json, dict) and isinstance(body_json.get("message"), str):
-                custom_prompt = body_json["message"].strip() or None
-        try:
-            return await resolved_runner.trigger_scheduled(
-                "email_job_watch",
-                prompt=custom_prompt,
-            )
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=400,
-                detail=_redact_secrets(str(exc), resolved_settings),
-            ) from exc
+        return await resolved_runner.run_watch(source="webhook")
 
     @api.get("/api/scheduler")
     async def get_scheduler_status() -> dict[str, Any]:

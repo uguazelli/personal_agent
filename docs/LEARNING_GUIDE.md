@@ -12,7 +12,7 @@ LangGraph application without getting lost in extra graphs or boilerplate.
 | **2. Adapter Protocol & IMAP** | `personal_agent/integrations/base.py`, `personal_agent/integrations/unconfigured.py`, `personal_agent/integrations/imap_email.py` | `@runtime_checkable` `Protocol`, safe unconfigured defaults, read-only stdlib `imaplib` client |
 | **3. State & Reducers** | `personal_agent/state.py` | `TypedDict` state schema (`EmailJobWatchState`), `Annotated` reducers (`add_messages`, deduplicating `append_trace`) |
 | **4. Graph Nodes & Wiring** | `personal_agent/graphs/email_job_watch/nodes.py`, `personal_agent/graphs/email_job_watch/graph.py` | Frozen `Deps` dataclass, top-level nodes, cost-aware LLM skip, Pydantic structured output, conditional edge to `END` |
-| **5. Persistence, Scheduler & Telegram** | `personal_agent/runner.py`, `personal_agent/scheduler.py`, `personal_agent/telegram_bot.py`, `personal_agent/api/app.py`, `personal_agent/studio.py` | `AsyncSqliteSaver`, SQLite `notified_emails` deduplication, APScheduler cron (`0 7,11,16 * * *`), silent-when-empty Telegram HTML alerts, LangGraph Studio |
+| **5. Runner, Scheduler & Telegram** | `personal_agent/runner.py`, `personal_agent/scheduler.py`, `personal_agent/telegram_bot.py`, `personal_agent/api/app.py`, `personal_agent/studio.py` | Direct `ainvoke()`, SQLite `notified_emails` deduplication, APScheduler cron (`0 7,11,16 * * *`), silent-when-empty Telegram HTML alerts, LangGraph Studio |
 
 ---
 
@@ -82,7 +82,7 @@ START -> fetch_unread -> filter_seen -> classify_opportunities
 **Concept:** One compiled graph powers three entry points:
 - **APScheduler** (`email_job_watch_3x`: daily 07:00, 11:00, 16:00)
 - **Telegram** (`/scan_job_emails` on demand + silent-when-empty HTML alerts)
-- **FastAPI / LangGraph Studio** (`POST /api/trigger/email_job_watch`, `GET /api/runs`, and visual graph debugging on port `2024`)
+- **FastAPI / LangGraph Studio** (`POST /api/trigger/email_job_watch`, `GET /api/scheduler`, and visual graph debugging on port `2024`)
 
 **Hands-on exercises:**
 1. Start the stack with `docker compose up --build --watch`.
@@ -108,6 +108,6 @@ docker compose up --build --watch
 docker compose run --rm app ruff check personal_agent tests
 docker compose run --rm app pytest -v
 
-# Stop containers (persistent SQLite checkpoints & runtime config remain in the agent_data volume)
+# Stop containers (SQLite notified_emails stays in the agent_data volume)
 docker compose down
 ```

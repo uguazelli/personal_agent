@@ -32,7 +32,6 @@ class Settings(BaseSettings):
 
     # Persistence and configuration file paths
     sqlite_db_path: str = "data/checkpoints.db"
-    runtime_config_path: str = "data/runtime_config.json"
     models_config_path: str = "config/models.yaml"
     profile_config_path: str = "config/profile.yaml"
 
@@ -40,10 +39,13 @@ class Settings(BaseSettings):
     scheduler_enabled: bool = False
     timezone: str = "America/Sao_Paulo"
 
-    # Optional Telegram entry point settings (can be overridden via Settings UI)
+    # Optional Telegram entry point settings
     telegram_enabled: bool = False
     telegram_bot_token: str = ""
     telegram_allowed_user_ids: str = ""
+
+    # Optional webhook token for POST /api/webhooks/{task}
+    webhook_secret: str = ""
 
     # Optional IMAP email reader settings (for real inbox checks)
     imap_host: str = ""
@@ -57,6 +59,28 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     """Load and return current application settings."""
     return Settings()
+
+
+def parse_allowed_user_ids(raw: str) -> tuple[int, ...]:
+    """Parse a comma-separated list of integer Telegram user IDs."""
+    if not raw or not raw.strip():
+        return ()
+    result: list[int] = []
+    seen: set[int] = set()
+    for part in raw.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        try:
+            user_id = int(token)
+        except ValueError as exc:
+            raise ValueError(
+                f"Invalid Telegram user ID {token!r}. Expected comma-separated integers."
+            ) from exc
+        if user_id not in seen:
+            seen.add(user_id)
+            result.append(user_id)
+    return tuple(result)
 
 
 def load_profile(path: str | Path | None = None) -> dict[str, Any]:

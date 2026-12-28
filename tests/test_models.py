@@ -92,7 +92,7 @@ def test_load_profile_fallbacks(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_scheduler_starts_with_watch_job_and_invalid_tz_fallback() -> None:
     class DummyRunner:
-        async def trigger_scheduled(self, task: str, *, prompt: str | None = None) -> None:
+        async def run_watch(self, *, source: str = "scheduler") -> None:
             pass
 
     settings = Settings(scheduler_enabled=True, timezone="Invalid/Timezone")

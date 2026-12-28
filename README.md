@@ -23,7 +23,7 @@ Docker Compose Watch automatically reloads Python changes (`uvicorn --reload`), 
 
 - **LangGraph Studio (visual debugger):** [https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024](https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024)
 - **LangGraph Server health check:** [http://127.0.0.1:2024/ok](http://127.0.0.1:2024/ok)
-- **FastAPI OpenAPI docs (runs, trigger, webhook, scheduler):** [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+- **FastAPI OpenAPI docs (trigger, webhook, scheduler):** [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
 - **FastAPI discovery JSON:** [http://127.0.0.1:8000/](http://127.0.0.1:8000/)
 
 ## Development & Verification
@@ -41,5 +41,5 @@ Optional full Docker-backed IntelliSense in VS Code: run `Cmd+Shift+P` → **Dev
 - [AGENTS.md](AGENTS.md) — rules for coding agents (Docker-only, spec workflow, living skill)
 - [docs/LEARNING_GUIDE.md](docs/LEARNING_GUIDE.md) — step-by-step roadmap for studying `email_job_watch`
 - [docs/integrations.md](docs/integrations.md) — `EmailClient` protocol & swapping email adapters
-- [specs/](specs/) — spec-driven feature history (`TEMPLATE.md`, `001`–`010`)
+- [specs/](specs/) — spec-driven feature history (`TEMPLATE.md`, `001`–`011`)
 - [skills/LangGraph-init/SKILL.md](skills/LangGraph-init/SKILL.md) — reusable evolving project-standard skill

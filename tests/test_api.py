@@ -30,7 +30,6 @@ def _build_test_client(tmp_path: Path):
     settings = Settings(
         openrouter_api_key="sk-or-test-secret-value",
         sqlite_db_path=str(tmp_path / "checkpoints.db"),
-        runtime_config_path=str(tmp_path / "runtime_config.json"),
         models_config_path="config/models.yaml",
         profile_config_path="config/profile.yaml",
         scheduler_enabled=False,
@@ -62,8 +61,7 @@ def _build_test_client(tmp_path: Path):
         email_client=email_client,
         llm_factory=lambda _role: llm,
     )
-    app = create_app(runner=runner, settings=settings)
-    return app
+    return create_app(runner=runner, settings=settings)
 
 
 def test_root_discovery_and_removed_endpoints(tmp_path: Path) -> None:
@@ -81,6 +79,8 @@ def test_root_discovery_and_removed_endpoints(tmp_path: Path) -> None:
             "/static/index.html",
             "/static/styles.css",
             "/static/app.js",
+            "/api/runs",
+            "/api/runs/abc",
             "/api/models",
             "/api/agents",
             "/api/triggers",
@@ -100,27 +100,16 @@ def test_root_discovery_and_removed_endpoints(tmp_path: Path) -> None:
         assert sched_resp.json()["enabled"] is False
 
 
-def test_trigger_watch_runs_and_dedup(tmp_path: Path) -> None:
+def test_trigger_watch_and_dedup(tmp_path: Path) -> None:
     app = _build_test_client(tmp_path)
     with TestClient(app) as client:
         first_resp = client.post("/api/trigger/email_job_watch")
         assert first_resp.status_code == 200
         first = first_resp.json()
-        thread_id = first["thread_id"]
-        assert first["status"] == "completed"
-        assert first["source"] == "scheduler"
-        assert first["intent"] == "email_job_watch"
+        assert first["source"] == "api"
         assert first["should_notify"] is True
         assert len(first["opportunities"]) == 1
         assert first["opportunities"][0]["company"] == "Acme Labs"
-
-        runs_resp = client.get("/api/runs")
-        assert runs_resp.status_code == 200
-        assert any(r["thread_id"] == thread_id for r in runs_resp.json())
-
-        single_resp = client.get(f"/api/runs/{thread_id}")
-        assert single_resp.status_code == 200
-        assert single_resp.json()["intent"] == "email_job_watch"
 
         # Second trigger skips already-seen emails
         second_resp = client.post("/api/trigger/email_job_watch")
@@ -130,14 +119,10 @@ def test_trigger_watch_runs_and_dedup(tmp_path: Path) -> None:
         assert second["opportunities"] == []
 
 
-def test_invalid_task_and_unknown_thread_errors(tmp_path: Path) -> None:
+def test_invalid_task_error(tmp_path: Path) -> None:
     app = _build_test_client(tmp_path)
     with TestClient(app) as client:
         for bad_task in ("email_jobs", "jira_hours", "not_a_real_task"):
             resp = client.post(f"/api/trigger/{bad_task}")
             assert resp.status_code == 400
             assert "detail" in resp.json()
-
-        missing_get = client.get("/api/runs/does-not-exist")
-        assert missing_get.status_code == 404
-        assert "detail" in missing_get.json()

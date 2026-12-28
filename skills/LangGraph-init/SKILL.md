@@ -176,6 +176,7 @@ docker compose run --rm app pytest -v
 ---
 
 ## 7. Changelog / Evolution
+- **v1.11.0 (2026-12-27) — Spec 011:** Simplified single-workflow runner further by dropping `data/runtime_config.json` (`config/runtime.py`), `runs_meta` / `GET /api/runs`, and `AsyncSqliteSaver` from non-HITL workflows: configure purely via `.env` + YAML, open SQLite only for workflow deduplication (`notified_emails`), and expose a single `run_watch()` method calling `ainvoke()`.
 - **v1.10.0 (2026-12-27) — Spec 010:** Documented the single-workflow direct-runner pattern for focused learning repos: omit `supervisor.py`, `tools/`, and `agents_registry.py`, narrow `integrations/` to the active read-only `Protocol`, and compile the sole graph (`email_job_watch`) directly in `runner.py` and `studio.py` alongside Telegram alerts.
 - **v1.9.0 (2026-12-27) — Spec 009:** Added read-only `integrations/imap_email.py` (`ImapEmailClient` using stdlib `imaplib` + `email`) and `graphs/email_job_watch/` subgraph (2-file pattern, SQLite `notified_emails` deduplication, cost-aware LLM skip when empty, silent-when-empty 3x/day cron, rich HTML Telegram alert formatting).
 - **v1.8.0 (2026-12-26) — Spec 008:** Removed custom `api/static/` dashboard UI and replaced with `langgraph.json` + `studio.py` + `studio` Compose service (`langgraph dev` on port `2024`) so **LangGraph Studio** and **Agent Chat UI** can connect directly; `GET /` now returns a JSON discovery payload.

@@ -47,8 +47,6 @@ class EmailJobWatchDeps:
     settings: Settings
     is_seen: Callable[[str], bool]
     mark_seen: Callable[[list[str]], None]
-    model_overrides_provider: Callable[[], dict[str, Any]] | None = None
-    prompt_overrides_provider: Callable[[], dict[str, str]] | None = None
 
 
 class JobOpportunityDecision(BaseModel):
@@ -97,17 +95,7 @@ async def classify_opportunities(
 ) -> dict[str, Any]:
     """Classify unseen emails for job opportunities against config/profile.yaml."""
     unseen = state.get("unseen_emails") or []
-    model_overrides = (
-        deps.model_overrides_provider() if deps.model_overrides_provider else None
-    )
-    prompt_overrides = (
-        deps.prompt_overrides_provider() if deps.prompt_overrides_provider else None
-    )
-    model_label = safe_model_label(
-        "triage",
-        deps.settings.models_config_path,
-        overrides=model_overrides,
-    )
+    model_label = safe_model_label("triage", deps.settings.models_config_path)
 
     if not unseen:
         msg = "No new unread emails to inspect for job opportunities."
@@ -122,7 +110,7 @@ async def classify_opportunities(
     profile = load_profile(deps.settings.profile_config_path)
     llm = deps.resolve_llm("triage")
     prompt_messages = [
-        SystemMessage(content=resolve_job_watch_prompt(prompt_overrides)),
+        SystemMessage(content=JOB_WATCH_PROMPT),
         HumanMessage(
             content=json.dumps(
                 {
@@ -225,12 +213,3 @@ def format_notification(
             )
         ],
     }
-
-
-def resolve_job_watch_prompt(overrides: dict[str, str] | None = None) -> str:
-    """Return the active prompt for `job_watch`, falling back to `JOB_WATCH_PROMPT`."""
-    if overrides:
-        custom = overrides.get("job_watch")
-        if isinstance(custom, str) and custom.strip():
-            return custom.strip()
-    return JOB_WATCH_PROMPT
