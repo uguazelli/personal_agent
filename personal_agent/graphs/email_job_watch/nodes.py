@@ -21,11 +21,21 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
-from personal_agent.agents_registry import resolve_prompt
 from personal_agent.config.models import invoke_structured, safe_model_label
 from personal_agent.config.settings import Settings, load_profile
 from personal_agent.integrations.base import EmailClient
 from personal_agent.state import EmailJobWatchState, dump_item, make_trace_entry
+
+JOB_WATCH_PROMPT = (
+    "You are a sharp recruiting-signal filter inspecting unread emails for a candidate.\n"
+    "For each email, decide whether it is a genuine job opportunity (recruiter outreach, "
+    "hiring-manager message, interview invite, referral lead, or targeted job alert matching "
+    "the user's profile).\n"
+    "Ignore newsletters, receipts, marketing spam, generic digests, and rejection notices.\n"
+    "For every email marked is_job_opportunity=true, extract company, role, score (0-100 fit "
+    "against the user profile), and a concise 1-sentence reason grounded in the email & profile.\n"
+    "Return JSON matching JobOpportunityBatch."
+)
 
 
 @dataclass(frozen=True)
@@ -112,7 +122,7 @@ async def classify_opportunities(
     profile = load_profile(deps.settings.profile_config_path)
     llm = deps.resolve_llm("triage")
     prompt_messages = [
-        SystemMessage(content=resolve_prompt("job_watch", prompt_overrides)),
+        SystemMessage(content=resolve_job_watch_prompt(prompt_overrides)),
         HumanMessage(
             content=json.dumps(
                 {
@@ -215,3 +225,12 @@ def format_notification(
             )
         ],
     }
+
+
+def resolve_job_watch_prompt(overrides: dict[str, str] | None = None) -> str:
+    """Return the active prompt for `job_watch`, falling back to `JOB_WATCH_PROMPT`."""
+    if overrides:
+        custom = overrides.get("job_watch")
+        if isinstance(custom, str) and custom.strip():
+            return custom.strip()
+    return JOB_WATCH_PROMPT

@@ -19,11 +19,8 @@ from email.utils import parsedate_to_datetime
 from typing import Any
 
 from personal_agent.config.settings import Settings
-from personal_agent.integrations.base import EmailClient, EmailDraft, EmailMessage
-from personal_agent.integrations.unconfigured import (
-    IntegrationNotConfiguredError,
-    UnconfiguredEmailClient,
-)
+from personal_agent.integrations.base import EmailClient, EmailMessage
+from personal_agent.integrations.unconfigured import UnconfiguredEmailClient
 
 logger = logging.getLogger(__name__)
 
@@ -94,18 +91,6 @@ class ImapEmailClient:
                 messages.append(parsed)
 
         return messages
-
-    def create_draft(self, draft: EmailDraft) -> dict[str, Any]:
-        raise IntegrationNotConfiguredError(
-            "IMAP adapter is read-only; creating drafts is not enabled "
-            f"(target: {draft.to})."
-        )
-
-    def send_email(self, draft: EmailDraft) -> dict[str, Any]:
-        raise IntegrationNotConfiguredError(
-            "IMAP adapter is read-only; sending emails is not enabled "
-            f"(target: {draft.to})."
-        )
 
 
 def build_default_email_client(settings: Settings) -> EmailClient:

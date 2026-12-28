@@ -8,32 +8,8 @@
 #   - ollama     (optional extra: `uv sync --extra ollama`)
 
 roles:
-  supervisor:
-    provider: openrouter
-    model: deepseek/deepseek-v4.1-flash-1214
-    temperature: 0.0
-    max_tokens: 512
-
   triage:
     provider: openrouter
     model: deepseek/deepseek-v4.1-flash-1214
     temperature: 0.0
     max_tokens: 4096
-
-  writer:
-    provider: openrouter
-    model: deepseek/deepseek-v4.1-flash-1214
-    temperature: 0.3
-    max_tokens: 1500
-
-  jira_planner:
-    provider: openrouter
-    model: deepseek/deepseek-v4.1-flash-1214
-    temperature: 0.0
-    max_tokens: 1024
-
-  chat:
-    provider: openrouter
-    model: deepseek/deepseek-v4.1-flash-1214
-    temperature: 0.3
-    max_tokens: 1024

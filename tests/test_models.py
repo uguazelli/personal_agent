@@ -1,4 +1,4 @@
-"""Tests for model configuration and multi-model LLM factory."""
+"""Tests for model configuration, multi-model LLM factory, and scheduler."""
 
 from __future__ import annotations
 
@@ -13,19 +13,15 @@ from personal_agent.config.models import (
     get_model_label,
     load_model_configs,
 )
-from personal_agent.config.settings import (
-    Settings,
-    get_daily_jira_target_hours,
-    load_profile,
-)
+from personal_agent.config.settings import Settings, load_profile
 from personal_agent.scheduler import AgentScheduler
 
-EXPECTED_ROLES = {"supervisor", "triage", "writer", "jira_planner", "chat"}
+EXPECTED_ROLES = {"triage"}
 
 
-def test_load_model_configs_has_all_roles() -> None:
+def test_load_model_configs_has_triage_role() -> None:
     configs = load_model_configs()
-    assert EXPECTED_ROLES.issubset(configs.keys())
+    assert set(configs.keys()) == EXPECTED_ROLES
     for role in EXPECTED_ROLES:
         cfg = configs[role]
         assert isinstance(cfg, RoleModelConfig)
@@ -42,7 +38,7 @@ def test_get_model_label_returns_provider_and_model() -> None:
 
 def test_get_llm_openrouter_constructs_chat_openai_without_network() -> None:
     settings = Settings(openrouter_api_key="test-openrouter-key")
-    llm = get_llm("supervisor", settings=settings)
+    llm = get_llm("triage", settings=settings)
     assert isinstance(llm, ChatOpenAI)
 
     base_url = getattr(llm, "openai_api_base", None) or getattr(llm, "base_url", None)
@@ -50,7 +46,7 @@ def test_get_llm_openrouter_constructs_chat_openai_without_network() -> None:
     assert str(base_url).rstrip("/") == "https://openrouter.ai/api/v1"
 
     model_name = getattr(llm, "model_name", None) or getattr(llm, "model", None)
-    assert model_name == load_model_configs()["supervisor"].model
+    assert model_name == load_model_configs()["triage"].model
 
 
 def test_get_llm_unknown_role_raises() -> None:
@@ -68,7 +64,7 @@ def test_get_llm_unknown_provider_raises(tmp_path: Path) -> None:
     bad_yaml = tmp_path / "models.yaml"
     bad_yaml.write_text(
         "roles:\n"
-        "  supervisor:\n"
+        "  triage:\n"
         "    provider: bogus_provider\n"
         "    model: bogus/model\n",
         encoding="utf-8",
@@ -78,32 +74,25 @@ def test_get_llm_unknown_provider_raises(tmp_path: Path) -> None:
         models_config_path=str(bad_yaml),
     )
     with pytest.raises(ValueError, match="bogus_provider"):
-        get_llm("supervisor", settings=settings)
+        get_llm("triage", settings=settings)
 
 
-def test_load_profile_fallbacks_and_daily_jira_target_hours(tmp_path: Path) -> None:
-    # Missing file falls back to defaults.
+def test_load_profile_fallbacks(tmp_path: Path) -> None:
     missing = load_profile(tmp_path / "does_not_exist.yaml")
-    assert missing["daily_jira_target_hours"] == 8.0
-    assert get_daily_jira_target_hours(missing) == 8.0
+    assert missing["name"] == "Developer"
+    assert missing["target_roles"] == []
+    assert "daily_jira_target_hours" not in missing
 
-    # Empty YAML falls back to defaults.
     empty_yaml = tmp_path / "empty.yaml"
     empty_yaml.write_text("", encoding="utf-8")
     empty = load_profile(empty_yaml)
-    assert get_daily_jira_target_hours(empty) == 8.0
-
-    # Nested jira.daily_target_hours is respected.
-    nested_yaml = tmp_path / "profile.yaml"
-    nested_yaml.write_text("jira:\n  daily_target_hours: 6.5\n", encoding="utf-8")
-    nested = load_profile(nested_yaml)
-    assert get_daily_jira_target_hours(nested) == 6.5
+    assert empty["skills"] == []
 
 
 @pytest.mark.asyncio
-async def test_scheduler_starts_with_weekday_jobs_and_invalid_tz_fallback() -> None:
+async def test_scheduler_starts_with_watch_job_and_invalid_tz_fallback() -> None:
     class DummyRunner:
-        async def trigger_scheduled(self, task: str) -> None:  # pragma: no cover
+        async def trigger_scheduled(self, task: str, *, prompt: str | None = None) -> None:
             pass
 
     settings = Settings(scheduler_enabled=True, timezone="Invalid/Timezone")
@@ -114,7 +103,7 @@ async def test_scheduler_starts_with_weekday_jobs_and_invalid_tz_fallback() -> N
         assert status["enabled"] is True
         assert status["running"] is True
         job_ids = {job["id"] for job in status["jobs"]}
-        assert job_ids == {"email_jobs_morning", "email_job_watch_3x", "jira_hours_eod"}
+        assert job_ids == {"email_job_watch_3x"}
         assert all(job["next_run_time"] is not None for job in status["jobs"])
     finally:
         scheduler.stop()

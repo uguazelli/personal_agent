@@ -1,4 +1,4 @@
-"""FastAPI backend exposing chat, HITL approvals, runs, webhooks, and scheduler."""
+"""FastAPI backend exposing runs, triggers, webhooks, and scheduler status."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from typing import Any, Literal
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
 
 from personal_agent.config.runtime import RuntimeConfigStore
 from personal_agent.config.settings import Settings, get_settings
@@ -19,30 +18,7 @@ from personal_agent.telegram_bot import TelegramBotService
 
 logger = logging.getLogger(__name__)
 
-VALID_TASKS: tuple[Literal["email_jobs", "email_job_watch", "jira_hours"], ...] = (
-    "email_jobs",
-    "email_job_watch",
-    "jira_hours",
-)
-
-
-class ChatRequest(BaseModel):
-    """Payload for starting or continuing a supervisor conversation."""
-
-    message: str = Field(..., min_length=1, description="User prompt for the supervisor.")
-    thread_id: str | None = Field(
-        default=None,
-        description="Optional existing LangGraph thread ID to continue.",
-    )
-
-
-class ResumeRequest(BaseModel):
-    """Payload for resuming a paused human-in-the-loop run."""
-
-    decision: dict[str, Any] = Field(
-        ...,
-        description="Approval decision payload passed to Command(resume=decision).",
-    )
+VALID_TASKS: tuple[Literal["email_job_watch"], ...] = ("email_job_watch",)
 
 
 def _redact_secrets(text: str, settings: Settings, extra_secrets: tuple[str, ...] = ()) -> str:
@@ -109,8 +85,8 @@ def create_app(
             await resolved_runner.shutdown()
 
     api = FastAPI(
-        title="Personal Agent",
-        description="Multi-model LangGraph personal assistant with HITL approvals.",
+        title="Personal Agent — Email Job Watch",
+        description="Focused LangGraph Email Job Opportunity Watcher with Telegram alerts.",
         version="0.1.0",
         lifespan=lifespan,
     )
@@ -140,30 +116,8 @@ def create_app(
             "langgraph_server_url": "http://127.0.0.1:2024",
             "studio_url": "https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024",
             "agent_chat_ui_url": "https://agentchat.vercel.app/",
-            "graphs": ["supervisor", "email_jobs", "email_job_watch", "jira"],
+            "graphs": ["email_job_watch"],
         }
-
-    @api.post("/api/chat")
-    async def chat(payload: ChatRequest) -> dict[str, Any]:
-        message = payload.message.strip()
-        if not message:
-            raise HTTPException(status_code=400, detail="Message cannot be empty.")
-        try:
-            return await resolved_runner.start_run(
-                message=message,
-                thread_id=payload.thread_id,
-                source="user",
-            )
-        except KeyError as exc:
-            raise HTTPException(
-                status_code=404,
-                detail=_redact_secrets(str(exc), resolved_settings),
-            ) from exc
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=400,
-                detail=_redact_secrets(str(exc), resolved_settings),
-            ) from exc
 
     @api.get("/api/runs")
     async def list_runs() -> list[dict[str, Any]]:
@@ -179,21 +133,6 @@ def create_app(
             )
         return run
 
-    @api.post("/api/runs/{thread_id}/resume")
-    async def resume_run(thread_id: str, payload: ResumeRequest) -> dict[str, Any]:
-        try:
-            return await resolved_runner.resume_run(thread_id, payload.decision)
-        except KeyError as exc:
-            raise HTTPException(
-                status_code=404,
-                detail=_redact_secrets(str(exc), resolved_settings),
-            ) from exc
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=400,
-                detail=_redact_secrets(str(exc), resolved_settings),
-            ) from exc
-
     @api.post("/api/trigger/{task}")
     async def trigger_scheduled(task: str) -> dict[str, Any]:
         if task not in VALID_TASKS:
@@ -201,15 +140,8 @@ def create_app(
                 status_code=400,
                 detail=f"Invalid task {task!r}. Expected one of: {', '.join(VALID_TASKS)}.",
             )
-        typed_task: Literal["email_jobs", "email_job_watch", "jira_hours"]
-        if task == "email_jobs":
-            typed_task = "email_jobs"
-        elif task == "email_job_watch":
-            typed_task = "email_job_watch"
-        else:
-            typed_task = "jira_hours"
         try:
-            return await resolved_runner.trigger_scheduled(typed_task)
+            return await resolved_runner.trigger_scheduled("email_job_watch")
         except ValueError as exc:
             raise HTTPException(
                 status_code=400,
@@ -243,15 +175,11 @@ def create_app(
                 ) from exc
             if isinstance(body_json, dict) and isinstance(body_json.get("message"), str):
                 custom_prompt = body_json["message"].strip() or None
-        typed_task: Literal["email_jobs", "email_job_watch", "jira_hours"]
-        if task == "email_jobs":
-            typed_task = "email_jobs"
-        elif task == "email_job_watch":
-            typed_task = "email_job_watch"
-        else:
-            typed_task = "jira_hours"
         try:
-            return await resolved_runner.trigger_scheduled(typed_task, prompt=custom_prompt)
+            return await resolved_runner.trigger_scheduled(
+                "email_job_watch",
+                prompt=custom_prompt,
+            )
         except ValueError as exc:
             raise HTTPException(
                 status_code=400,

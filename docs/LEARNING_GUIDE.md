@@ -1,122 +1,98 @@
 # PersonalAgent Learning Guide
 
-This project is structured so you can learn **LangGraph** incrementally while
-building a useful personal assistant: email & job triage, daily Jira worklog
-planning, human-in-the-loop (HITL) approvals, multi-model routing via OpenRouter,
-and scheduled background runs.
+This repository is intentionally trimmed down to a single, clear workflow —
+**`email_job_watch` + Telegram** — so you can study every piece of a real
+LangGraph application without getting lost in extra graphs or boilerplate.
 
 ## Milestone Map
 
 | Milestone | Files to Study | Core Concepts |
 | --- | --- | --- |
-| **1. Foundations & Multi-Model Config** | `config/models.yaml`, `config/profile.yaml`, `personal_agent/config/settings.py`, `personal_agent/config/models.py`, `personal_agent/integrations/base.py`, `personal_agent/integrations/unconfigured.py` | Typed settings, Protocol-based adapters, per-role LLM routing (`openrouter`), safe defaults |
-| **2. State & Reducers** | `personal_agent/state.py` | `TypedDict` state schemas, `Annotated` reducers (`add_messages`, append-only `trace`) |
-| **3. Subgraphs & Conditional Edges** | `personal_agent/graphs/email_jobs/`, `personal_agent/graphs/jira/` | Top-level node functions (`nodes.py`), one-screen wiring (`graph.py`), structured outputs, deterministic Python guardrails, conditional branching |
-| **4. Human-in-the-Loop & Checkpointing** | `personal_agent/graphs/email_jobs/nodes.py`, `personal_agent/graphs/jira/nodes.py`, `personal_agent/runner.py` | `interrupt()`, `Command(resume=...)`, `AsyncSqliteSaver`, thread IDs, resuming across restarts |
-| **5. Supervisor, API, Scheduler & UI** | `personal_agent/graphs/supervisor.py`, `personal_agent/scheduler.py`, `personal_agent/api/app.py`, `personal_agent/api/static/index.html` | Multi-agent routing, APScheduler cron triggers, FastAPI lifecycle, approval inbox dashboard |
+| **1. Config & Multi-Model Routing** | `config/models.yaml`, `config/profile.yaml`, `personal_agent/config/settings.py`, `personal_agent/config/models.py` | Typed settings, YAML profile loading, role-based LLM routing (`triage` via OpenRouter), structured output helper |
+| **2. Adapter Protocol & IMAP** | `personal_agent/integrations/base.py`, `personal_agent/integrations/unconfigured.py`, `personal_agent/integrations/imap_email.py` | `@runtime_checkable` `Protocol`, safe unconfigured defaults, read-only stdlib `imaplib` client |
+| **3. State & Reducers** | `personal_agent/state.py` | `TypedDict` state schema (`EmailJobWatchState`), `Annotated` reducers (`add_messages`, deduplicating `append_trace`) |
+| **4. Graph Nodes & Wiring** | `personal_agent/graphs/email_job_watch/nodes.py`, `personal_agent/graphs/email_job_watch/graph.py` | Frozen `Deps` dataclass, top-level nodes, cost-aware LLM skip, Pydantic structured output, conditional edge to `END` |
+| **5. Persistence, Scheduler & Telegram** | `personal_agent/runner.py`, `personal_agent/scheduler.py`, `personal_agent/telegram_bot.py`, `personal_agent/api/app.py`, `personal_agent/studio.py` | `AsyncSqliteSaver`, SQLite `notified_emails` deduplication, APScheduler cron (`0 7,11,16 * * *`), silent-when-empty Telegram HTML alerts, LangGraph Studio |
 
 ---
 
-## Milestone 1: Foundations & Multi-Model Routing
+## Milestone 1: Config & Multi-Model Routing
 
-**Concept:** Keep side effects behind clean `Protocol` interfaces and route LLM
-calls by *role* instead of hard-coding model names in nodes.
-
-- Fast/cheap models handle routing, classification, and planning (`supervisor`,
-  `triage`, `jira_planner`, `chat`).
-- Stronger models handle nuanced writing (`writer`).
-- Changing a model takes one line in `config/models.yaml`—zero Python edits.
+**Concept:** Route LLM calls by *role* instead of hard-coding model names inside
+nodes. Today only one role exists (`triage`), keeping the mapping obvious.
 
 **Hands-on exercises:**
-1. Copy `.env.example` to `.env` and add your `OPENROUTER_API_KEY`.
-2. Edit `config/profile.yaml` with your real target roles, skills, and
-   `daily_target_hours`.
-3. Inspect `personal_agent/config/models.py` and trace how `get_llm("writer")` returns a
-   `ChatOpenAI` instance configured for `https://openrouter.ai/api/v1`.
-4. Swap `writer` in `config/models.yaml` to another OpenRouter model and confirm
-   the dashboard's **Model Routing** panel and run trace reflect the new label.
+1. Inspect `config/models.yaml` and `personal_agent/config/models.py`.
+2. Trace how `get_llm("triage")` builds a `ChatOpenAI` pointing at
+   `https://openrouter.ai/api/v1`.
+3. Look at `invoke_structured()` to see how production models use
+   `.with_structured_output()` while offline tests fall back to JSON parsing.
 
 ---
 
-## Milestone 2: State & Reducers
+## Milestone 2: Adapter Protocol & Read-Only IMAP
 
-**Concept:** Every LangGraph node receives the current state dict and returns a
-*partial update*. Reducers control how updates merge into existing state:
-
-- Plain fields overwrite the previous value (e.g., `intent`).
-- `Annotated[list[AnyMessage], add_messages]` appends messages cleanly.
-- An append-only trace reducer accumulates every node's `{node, model, summary,
-  timestamp}` so you can inspect the exact execution path in the UI.
+**Concept:** Graph nodes depend only on the `EmailClient` `Protocol`
+(`list_unread()`). When IMAP credentials are missing, `UnconfiguredEmailClient`
+returns `[]` so scheduled runs stay quiet; tests inject `FakeEmailClient`.
 
 **Hands-on exercises:**
-1. Read `personal_agent/state.py` and identify which fields overwrite vs. append.
-2. Notice why storing plain JSON-serializable dicts in state matters when
-   checkpointing to SQLite.
+1. Read `personal_agent/integrations/base.py` and `unconfigured.py`.
+2. Read `personal_agent/integrations/imap_email.py` and notice how it opens the
+   mailbox with `readonly=True` and uses `BODY.PEEK[]` so it never marks emails
+   read.
 
 ---
 
-## Milestone 3: Subgraphs, Structured Outputs & Guardrails
+## Milestone 3: State & Reducers
 
-**Concept:** Break workflows into small, single-purpose subgraphs where LLMs
-handle judgment calls and plain Python handles validation. Each subgraph separates
-top-level node functions (`nodes.py`) from one-screen wiring (`graph.py`).
-
-- **Email & Jobs subgraph** (`personal_agent/graphs/email_jobs/`):
-  `fetch_items -> triage_and_score -> (conditional) draft_actions -> human_review -> execute_actions`
-- **Jira Hours subgraph** (`personal_agent/graphs/jira/`):
-  `fetch_jira_context -> propose_worklogs -> validate_proposal -> human_review -> submit_worklogs`
-
-Notice that `validate_proposal` is **100% deterministic Python**—never rely on
-an LLM alone to enforce business rules like "no negative hours" or "issue key
-must exist".
+**Concept:** Every node takes `EmailJobWatchState` and returns a partial dict.
+Reducers control how updates merge:
+- Plain keys overwrite (`emails`, `unseen_emails`, `opportunities`, `should_notify`, `assistant_message`).
+- `messages` uses `add_messages`.
+- `trace` uses `append_trace` to accumulate node execution summaries.
 
 **Hands-on exercises:**
-1. Run `docker compose run --rm app pytest -v tests/test_graphs.py` and read how stub LLMs test the
-   entire graph with zero API calls or network cost.
-2. Add a fake email in `tests/fakes.py` and run
-   **"Check Emails & Jobs"** from the UI to see whether `triage_and_score`
-   classifies it as `ignore`, `reply`, or `job_lead`.
-3. Add a custom validation rule in `personal_agent/graphs/jira/nodes.py`
-   (`validate_proposal`) — e.g., warning if any single ticket receives more than
-   6 hours in a day.
+1. Open `personal_agent/state.py` and match each field to the node that writes it.
+2. Notice every field is plain JSON-serializable data so SQLite checkpointing works cleanly.
 
 ---
 
-## Milestone 4: Human-in-the-Loop (`interrupt()`) & Checkpointing
+## Milestone 4: Graph Nodes & Wiring (`email_job_watch`)
 
-**Concept:** Calling `interrupt(payload)` pauses graph execution mid-node and
-persists the full state to SQLite via `AsyncSqliteSaver`. Later—even after a
-server restart—calling `Command(resume=decision)` resumes the graph at the exact
-same point, passing `decision` back as the return value of `interrupt()`.
+**Concept:** Separate node logic (`nodes.py`) from graph wiring (`graph.py`) so
+you can read the entire topology on one screen:
+
+```text
+START -> fetch_unread -> filter_seen -> classify_opportunities
+                                           ├── (opportunities found) -> format_notification -> END
+                                           └── (empty / non-job)     -> END
+```
 
 **Hands-on exercises:**
-1. Trigger **Fill Jira Hours**, watch the run enter `waiting_approval`.
-2. Restart the container (`docker compose restart`) while the run is paused.
-   Reload the UI—the paused approval card should still be there!
-3. Edit an hour value in the Approval Inbox, click **Approve & Log**, and verify
-   the run trace and persisted state record your edited hours (not the original draft).
-4. Trigger **Check Emails & Jobs** again, reject all items, and confirm no
-   emails or applications were sent.
+1. Read `personal_agent/graphs/email_job_watch/graph.py` top to bottom.
+2. Run `docker compose run --rm app pytest -v tests/test_email_job_watch.py` and
+   trace how `filter_seen` + the empty check prevent redundant LLM calls.
+3. Experiment with `JOB_WATCH_PROMPT` in `nodes.py` or `config/profile.yaml`.
 
 ---
 
-## Milestone 5: Supervisor, Scheduler & Dashboard
+## Milestone 5: Persistence, Scheduler, Telegram & Studio
 
-**Concept:** A top-level supervisor graph classifies free-form chat messages
-into `email_jobs`, `jira_hours`, or `direct_chat`. Scheduled jobs reuse the
-exact same graph via `trigger_scheduled(task)` with a `forced_intent` so morning
-and end-of-day runs bypass intent classification.
+**Concept:** One compiled graph powers three entry points:
+- **APScheduler** (`email_job_watch_3x`: daily 07:00, 11:00, 16:00)
+- **Telegram** (`/watch` on demand + silent-when-empty HTML alerts)
+- **FastAPI / LangGraph Studio** (`POST /api/trigger/email_job_watch`, `GET /api/runs`, and visual graph debugging on port `2024`)
 
 **Hands-on exercises:**
-1. Start the server: `docker compose up --build`.
-2. Open `http://127.0.0.1:8000` and try chatting: *"Can you check my unread
-   emails?"*, *"Log my hours for today"*, and *"What can you help me with?"*.
-3. Compare the trace for a user chat run vs. a quick-trigger run.
-4. Set `SCHEDULER_ENABLED=true` in `.env`, restart, and verify the scheduler
-   badge displays `email_jobs_morning` (weekdays 09:00) and `jira_hours_eod`
-   (weekdays 17:30) with upcoming run times.
-5. Read [integrations.md](./integrations.md) when you're ready to swap in real
-   Gmail or Jira Cloud adapters.
+1. Start the stack with `docker compose up --build --watch`.
+2. Open LangGraph Studio at `https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024`
+   and inspect the `email_job_watch` graph step by step.
+3. Trigger `POST http://127.0.0.1:8000/api/trigger/email_job_watch` or run
+   `/watch` in Telegram, then trigger it again to watch `notified_emails`
+   deduplication skip the LLM call.
+4. Read [integrations.md](./integrations.md) when you're ready to swap in a
+   different email source or expand into new graphs later.
 
 ---
 
@@ -125,8 +101,8 @@ and end-of-day runs bypass intent classification.
 No local Python or `uv` installation is required — everything runs inside Docker Compose:
 
 ```bash
-# Build and start the web dashboard & API (with live reload)
-docker compose up --build
+# Build and start API + Studio (with watch reload)
+docker compose up --build --watch
 
 # Run linter and tests inside the container
 docker compose run --rm app ruff check personal_agent tests

@@ -1,35 +1,16 @@
-"""External integration protocols and default unconfigured adapters."""
+"""External email integration protocol and adapters."""
 
-from personal_agent.integrations.base import (
-    EmailClient,
-    EmailDraft,
-    EmailMessage,
-    JiraClient,
-    JiraIssue,
-    JiraWorklogEntry,
-    JobApplicationDraft,
-    JobListing,
-    JobsClient,
+from personal_agent.integrations.base import EmailClient, EmailMessage
+from personal_agent.integrations.imap_email import (
+    ImapEmailClient,
+    build_default_email_client,
 )
-from personal_agent.integrations.unconfigured import (
-    IntegrationNotConfiguredError,
-    UnconfiguredEmailClient,
-    UnconfiguredJiraClient,
-    UnconfiguredJobsClient,
-)
+from personal_agent.integrations.unconfigured import UnconfiguredEmailClient
 
 __all__ = [
     "EmailClient",
-    "EmailDraft",
     "EmailMessage",
-    "IntegrationNotConfiguredError",
-    "JiraClient",
-    "JiraIssue",
-    "JiraWorklogEntry",
-    "JobApplicationDraft",
-    "JobListing",
-    "JobsClient",
+    "ImapEmailClient",
     "UnconfiguredEmailClient",
-    "UnconfiguredJiraClient",
-    "UnconfiguredJobsClient",
+    "build_default_email_client",
 ]

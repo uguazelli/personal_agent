@@ -10,7 +10,6 @@ from personal_agent.config.models import (
 )
 from personal_agent.config.settings import (
     Settings,
-    get_daily_jira_target_hours,
     get_settings,
     load_profile,
 )
@@ -18,7 +17,6 @@ from personal_agent.config.settings import (
 __all__ = [
     "RoleModelConfig",
     "Settings",
-    "get_daily_jira_target_hours",
     "get_llm",
     "get_model_label",
     "get_settings",

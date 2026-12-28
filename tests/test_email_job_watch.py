@@ -7,25 +7,21 @@ from email.message import EmailMessage as MimeEmail
 from pathlib import Path
 from typing import Any
 
-import pytest
 from langchain_core.messages import AIMessage
 
 from personal_agent.config.settings import Settings
 from personal_agent.graphs.email_job_watch import build_email_job_watch_graph
-from personal_agent.integrations.base import EmailDraft, EmailMessage
+from personal_agent.integrations.base import EmailMessage
 from personal_agent.integrations.imap_email import (
     ImapEmailClient,
     _parse_mime_message,
     build_default_email_client,
 )
-from personal_agent.integrations.unconfigured import (
-    IntegrationNotConfiguredError,
-    UnconfiguredEmailClient,
-)
+from personal_agent.integrations.unconfigured import UnconfiguredEmailClient
 from personal_agent.runner import AgentRunner
 from personal_agent.scheduler import JOB_SPECS, AgentScheduler
 from personal_agent.telegram_bot import format_job_opportunities_html
-from tests.fakes import FakeEmailClient, FakeJiraClient, FakeJobsClient
+from tests.fakes import FakeEmailClient
 
 
 class _FakeStructuredLLM:
@@ -158,8 +154,6 @@ async def test_runner_persists_seen_emails_and_notifies_once(tmp_path: Path) -> 
     runner = AgentRunner(
         settings=settings,
         email_client=FakeEmailClient(emails=emails),
-        jobs_client=FakeJobsClient(),
-        jira_client=FakeJiraClient(),
         llm_factory=lambda _role: llm,
     )
     await runner.startup()
@@ -273,7 +267,7 @@ def test_parse_mime_message_and_html_fallback() -> None:
     assert "Hello world !" in parsed.body
 
 
-def test_imap_client_factory_and_read_only_guard(tmp_path: Path) -> None:
+def test_imap_client_factory(tmp_path: Path) -> None:
     empty_settings = _make_settings(tmp_path)
     assert isinstance(build_default_email_client(empty_settings), UnconfiguredEmailClient)
 
@@ -288,9 +282,3 @@ def test_imap_client_factory_and_read_only_guard(tmp_path: Path) -> None:
     client = build_default_email_client(configured)
     assert isinstance(client, ImapEmailClient)
     assert client.lookback_days == 3
-
-    draft = EmailDraft(email_id="1", to="a@b.com", subject="Hi", body="Hello")
-    with pytest.raises(IntegrationNotConfiguredError):
-        client.create_draft(draft)
-    with pytest.raises(IntegrationNotConfiguredError):
-        client.send_email(draft)

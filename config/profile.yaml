@@ -1,4 +1,4 @@
-# Editable user profile used by triage, drafting, and Jira planning nodes.
+# Editable user profile used by the email_job_watch classifier node.
 
 user:
   name: "Ugo Guazelli"
@@ -27,7 +27,3 @@ job_preferences:
     - "Remote"
     - "Remote (LATAM / Americas)"
     - "São Paulo (Hybrid)"
-
-jira:
-  daily_target_hours: 8.0
-  default_project: "PLAT"

@@ -1,1 +1,1 @@
-"""Personal Agent — LangGraph learning project with OpenRouter routing and HITL."""
+"""Personal Agent — focused LangGraph learning project (email_job_watch + Telegram)."""

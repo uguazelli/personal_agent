@@ -1,4 +1,4 @@
-"""Deterministic tests for RuntimeConfigStore, /api/settings, and TelegramBotService."""
+"""Deterministic tests for RuntimeConfigStore and TelegramBotService."""
 
 from __future__ import annotations
 
@@ -10,77 +10,41 @@ import pytest
 
 from personal_agent.config.runtime import RuntimeConfigStore, parse_allowed_user_ids
 from personal_agent.config.settings import Settings
-from personal_agent.telegram_bot import TelegramBotService, format_approval_message
+from personal_agent.telegram_bot import TelegramBotService
 
 
 class FakeRunner:
-    """Minimal in-memory runner stub for API and Telegram tests."""
+    """Minimal in-memory runner stub for Telegram tests."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, should_notify: bool = True) -> None:
         self.calls: list[tuple[str, Any]] = []
-        self.runs: dict[str, dict[str, Any]] = {}
+        self.should_notify = should_notify
 
-    async def startup(self) -> None:
-        pass
-
-    async def shutdown(self) -> None:
-        pass
-
-    async def start_run(
-        self,
-        message: str,
-        thread_id: str | None = None,
-        source: str = "user",
-    ) -> dict[str, Any]:
-        tid = thread_id or "thread-tg-1234567890"
-        run = {
-            "thread_id": tid,
-            "status": "waiting_approval",
-            "source": source,
-            "intent": "jira_hours",
-            "assistant_message": f"Draft ready for: {message}",
-            "trace": [],
-            "pending_interrupt": {
-                "type": "jira_worklog_approval",
-                "summary": "1 Jira entry waiting.",
-                "date": "2026-12-24",
-                "warnings": [],
-                "entries": [
-                    {
-                        "id": "wl:1:PLAT-101",
-                        "issue_key": "PLAT-101",
-                        "hours": 4.0,
-                        "comment": "Built feature",
-                        "date": "2026-12-24",
-                    }
-                ],
-            },
-            "updated_at": "2026-12-24T10:00:00+00:00",
-        }
-        self.calls.append(("start_run", (message, source)))
-        self.runs[tid] = run
-        return run
-
-    async def resume_run(self, thread_id: str, decision: dict[str, Any]) -> dict[str, Any]:
-        self.calls.append(("resume_run", (thread_id, decision)))
-        run = dict(self.runs[thread_id])
-        run["status"] = "completed"
-        run["pending_interrupt"] = None
-        run["assistant_message"] = (
-            "Logged 4.0h." if decision.get("approved") else "Proposal rejected."
-        )
-        self.runs[thread_id] = run
-        return run
-
-    async def trigger_scheduled(self, task: str) -> dict[str, Any]:
+    async def trigger_scheduled(self, task: str = "email_job_watch") -> dict[str, Any]:
         self.calls.append(("trigger_scheduled", task))
-        return await self.start_run(f"scheduled:{task}", source="scheduler")
-
-    async def list_runs(self) -> list[dict[str, Any]]:
-        return list(self.runs.values())
-
-    async def get_run(self, thread_id: str) -> dict[str, Any] | None:
-        return self.runs.get(thread_id)
+        opportunities = (
+            [
+                {
+                    "role": "Senior AI Engineer",
+                    "company": "Acme Labs",
+                    "score": 91,
+                    "sender": "recruiter@acme.example",
+                    "subject": "Senior AI Engineer (Remote)",
+                    "reason": "Strong Python and LangGraph match.",
+                }
+            ]
+            if self.should_notify
+            else []
+        )
+        return {
+            "thread_id": "watch-123",
+            "status": "completed",
+            "source": "scheduler",
+            "intent": task,
+            "should_notify": self.should_notify,
+            "opportunities": opportunities,
+            "assistant_message": "Checked inbox; no new opportunities.",
+        }
 
 
 def _make_settings(tmp_path: Path) -> Settings:
@@ -111,7 +75,6 @@ def test_runtime_config_store_write_only_secrets(tmp_path: Path) -> None:
     assert "env-secret-token" not in str(initial_public)
     assert "sk-openrouter-secret-value" not in str(initial_public)
 
-    # Updating non-secret fields preserves existing token; blank token keeps existing.
     store.update(
         {
             "telegram_enabled": True,
@@ -124,17 +87,16 @@ def test_runtime_config_store_write_only_secrets(tmp_path: Path) -> None:
     assert resolved.telegram_bot_token == "123456:env-secret-token"
     assert resolved.allowed_user_ids == (111, 222)
 
-    # Explicit clear removes the secret.
     store.update({"clear_telegram_bot_token": True})
     assert store.resolve(settings).telegram_bot_token == ""
     assert store.public_view(settings)["telegram_bot_token_configured"] is False
 
 
 @pytest.mark.asyncio
-async def test_telegram_allowlist_chat_and_inline_approval(tmp_path: Path) -> None:
+async def test_telegram_allowlist_and_watch_command(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
     runtime_store = RuntimeConfigStore(settings.runtime_config_path)
-    runner = FakeRunner()
+    runner = FakeRunner(should_notify=True)
     bot = TelegramBotService(
         runner=runner,
         config_provider=lambda: runtime_store.resolve(settings),
@@ -147,77 +109,73 @@ async def test_telegram_allowlist_chat_and_inline_approval(tmp_path: Path) -> No
     assert bot._is_authorized(42) is True
     assert bot._is_authorized(99) is False
 
-    replies: list[str] = []
+    replies: list[tuple[str, str | None]] = []
 
     class FakeMessage:
-        def __init__(self, text: str) -> None:
-            self.text = text
-
-        async def reply_text(self, text: str, reply_markup: Any = None) -> None:
-            replies.append(text)
+        async def reply_text(self, text: str, parse_mode: str | None = None) -> None:
+            replies.append((text, parse_mode))
 
     # Unauthorized user rejected without calling runner.
     unauth_update = SimpleNamespace(
         effective_user=SimpleNamespace(id=99),
-        effective_message=FakeMessage("hi"),
+        effective_message=FakeMessage(),
     )
-    await bot._on_text(unauth_update, None)
-    assert replies[-1] == "Unauthorized."
+    await bot._cmd_watch(unauth_update, None)
+    assert replies[-1] == ("Unauthorized.", None)
     assert runner.calls == []
 
-    # Authorized user starts a run via Telegram.
+    # Authorized user triggers email_job_watch and receives HTML alert.
     auth_update = SimpleNamespace(
         effective_user=SimpleNamespace(id=42),
-        effective_message=FakeMessage("Log my Jira hours"),
+        effective_message=FakeMessage(),
     )
-    await bot._on_text(auth_update, None)
-    assert runner.calls[0] == ("start_run", ("Log my Jira hours", "telegram"))
-    assert "Approval Needed" in replies[-1]
+    await bot._cmd_watch(auth_update, None)
+    assert runner.calls == [("trigger_scheduled", "email_job_watch")]
+    text, parse_mode = replies[-1]
+    assert parse_mode == "HTML"
+    assert "Senior AI Engineer" in text
+    assert "Acme Labs" in text
 
-    # Inline button tap resumes the exact paused thread.
-    edited: list[str] = []
 
-    class FakeQuery:
-        def __init__(self, data: str) -> None:
-            self.data = data
+@pytest.mark.asyncio
+async def test_telegram_notify_run_silent_when_empty(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    runtime_store = RuntimeConfigStore(settings.runtime_config_path)
+    runtime_store.update({"telegram_allowed_user_ids": "42"})
 
-        async def answer(self, _text: str = "", show_alert: bool = False) -> None:
-            pass
+    sent: list[dict[str, Any]] = []
 
-        async def edit_message_text(self, text: str, reply_markup: Any = None) -> None:
-            edited.append(text)
+    class FakeBot:
+        async def send_message(self, **kwargs: Any) -> None:
+            sent.append(kwargs)
 
-    short_id = "thread-tg-1234567890"[:16]
-    callback_update = SimpleNamespace(
-        effective_user=SimpleNamespace(id=42),
-        callback_query=FakeQuery(f"approve:{short_id}"),
+    bot = TelegramBotService(
+        runner=FakeRunner(),
+        config_provider=lambda: runtime_store.resolve(settings),
     )
-    await bot._on_callback(callback_update, None)
-    assert runner.calls[1] == ("resume_run", ("thread-tg-1234567890", {"approved": True}))
-    assert "Approved" in edited[-1]
+    bot._running = True
+    bot._app = SimpleNamespace(bot=FakeBot())
 
+    await bot.notify_run({"intent": "email_job_watch", "should_notify": False, "opportunities": []})
+    assert sent == []
 
-def test_format_approval_message_email_and_jira() -> None:
-    email_run = {
-        "pending_interrupt": {
-            "type": "email_jobs_approval",
-            "summary": "1 email and 1 job ready.",
-            "items": [
+    await bot.notify_run(
+        {
+            "intent": "email_job_watch",
+            "should_notify": True,
+            "opportunities": [
                 {
-                    "kind": "email_reply",
-                    "to": "alice@example.com",
-                    "subject": "Re: Hello",
-                    "body": "Thanks for reaching out!",
-                },
-                {
-                    "kind": "job_application",
-                    "title": "Senior AI Engineer",
-                    "company": "Acme",
-                    "cover_note": "Strong Python/LangGraph match.",
-                },
+                    "role": "Staff Python Engineer",
+                    "company": "Beta Co",
+                    "score": 88,
+                    "sender": "hr@beta.example",
+                    "subject": "Role",
+                    "reason": "Great fit.",
+                }
             ],
         }
-    }
-    text = format_approval_message(email_run)
-    assert "alice@example.com" in text
-    assert "Senior AI Engineer" in text
+    )
+    assert len(sent) == 1
+    assert sent[0]["chat_id"] == 42
+    assert sent[0]["parse_mode"] == "HTML"
+    assert "Staff Python Engineer" in sent[0]["text"]

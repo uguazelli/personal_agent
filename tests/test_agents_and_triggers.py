@@ -1,17 +1,30 @@
-"""Tests for webhooks and trimmed API discovery after UI removal (Spec 008)."""
+"""Tests for webhooks and API discovery for the focused email_job_watch service."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from typing import Any
 
 from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
 
 from personal_agent.api.app import create_app
 from personal_agent.config.runtime import RuntimeConfigStore
 from personal_agent.config.settings import Settings
 from personal_agent.runner import AgentRunner
-from tests.fakes import make_fake_clients
-from tests.test_graphs import _make_llm_factory
+from tests.fakes import FakeEmailClient
+
+
+class _FakeStructuredLLM:
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self.payload = payload
+
+    def with_structured_output(self, _schema: Any) -> Any:
+        raise NotImplementedError("Use JSON fallback in unit tests")
+
+    async def ainvoke(self, _messages: Any) -> AIMessage:
+        return AIMessage(content=json.dumps(self.payload))
 
 
 def _build_client(tmp_path: Path):
@@ -25,13 +38,11 @@ def _build_client(tmp_path: Path):
         timezone="UTC",
     )
     runtime_store = RuntimeConfigStore(settings.runtime_config_path)
-    email_client, jobs_client, jira_client = make_fake_clients()
+    llm = _FakeStructuredLLM({"decisions": []})
     runner = AgentRunner(
         settings=settings,
-        email_client=email_client,
-        jobs_client=jobs_client,
-        jira_client=jira_client,
-        llm_factory=_make_llm_factory(),
+        email_client=FakeEmailClient(emails=[]),
+        llm_factory=lambda _role: llm,
         runtime_config_store=runtime_store,
     )
     app = create_app(
@@ -48,7 +59,9 @@ def test_root_returns_api_discovery_instead_of_html(tmp_path: Path) -> None:
         resp = client.get("/")
         assert resp.status_code == 200
         assert resp.headers["content-type"].startswith("application/json")
-        assert resp.json()["service"] == "personal-agent"
+        body = resp.json()
+        assert body["service"] == "personal-agent"
+        assert body["graphs"] == ["email_job_watch"]
 
 
 def test_webhooks_auth_and_validation(tmp_path: Path) -> None:
@@ -56,33 +69,31 @@ def test_webhooks_auth_and_validation(tmp_path: Path) -> None:
     with TestClient(app) as client:
         runtime_store.update({"webhook_secret": "super-secret-webhook-token"})
 
-        # Webhook requires matching X-Webhook-Token when secret is configured
-        assert client.post("/api/webhooks/email_jobs").status_code == 401
+        assert client.post("/api/webhooks/email_job_watch").status_code == 401
         assert (
             client.post(
-                "/api/webhooks/email_jobs",
+                "/api/webhooks/email_job_watch",
                 headers={"X-Webhook-Token": "wrong"},
             ).status_code
             == 401
         )
         ok_hook = client.post(
-            "/api/webhooks/email_jobs",
+            "/api/webhooks/email_job_watch",
             headers={"X-Webhook-Token": "super-secret-webhook-token"},
             json={"message": "Triggered from external webhook."},
         )
         assert ok_hook.status_code == 200
         assert ok_hook.json()["source"] == "scheduler"
-        assert ok_hook.json()["intent"] == "email_jobs"
+        assert ok_hook.json()["intent"] == "email_job_watch"
 
-        # Invalid task returns 400
-        assert (
-            client.post(
-                "/api/webhooks/unknown",
-                headers={"X-Webhook-Token": "super-secret-webhook-token"},
-            ).status_code
-            == 400
-        )
+        for invalid in ("email_jobs", "jira_hours", "unknown"):
+            assert (
+                client.post(
+                    f"/api/webhooks/{invalid}",
+                    headers={"X-Webhook-Token": "super-secret-webhook-token"},
+                ).status_code
+                == 400
+            )
 
-        # Clearing secret allows unauthenticated calls again
         runtime_store.update({"clear_webhook_secret": True})
-        assert client.post("/api/webhooks/jira_hours").status_code == 200
+        assert client.post("/api/webhooks/email_job_watch").status_code == 200

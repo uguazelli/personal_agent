@@ -3,12 +3,13 @@
 Instructions for AI coding agents working in this repository.
 
 ## Project Purpose
-A **LangGraph Personal Agent** built primarily for **learning agent architecture**, running scheduled and on-demand workflows:
-- Email triage & job application drafting
-- Jira daily worklog proposals
+A focused **LangGraph Email Job Opportunity Watcher** built primarily for **learning agent architecture**:
+- Read-only IMAP inbox scanning (`ImapEmailClient` behind the `EmailClient` `Protocol`)
+- SQLite checkpointing (`AsyncSqliteSaver`) & `notified_emails` deduplication
 - Multi-model routing via **OpenRouter** (role-based config in `config/models.yaml`)
-- **Human-in-the-Loop (HITL)** approval via LangGraph `interrupt()` before every external side effect
-- FastAPI JSON API & APScheduler background runs (UI via LangGraph Studio / Agent Chat UI on port `2024`)
+- Scheduled 3x/day runs via APScheduler (`0 7,11,16 * * *`)
+- Silent-when-empty **Telegram** HTML alerts (`/watch` + fail-closed allowlist)
+- FastAPI JSON API & LangGraph Studio UI on port `2024`
 
 ## Non-Negotiable Rules
 
@@ -46,36 +47,34 @@ If a spec does not change the standard, explicitly write `Skill Impact: None` in
 ### 4. Safety & Secrets
 - **Never commit secrets.** `.env` is gitignored; document new variables only in `.env.example`.
 - **Never leak API keys** in API responses, logs, or UI views (only booleans like `api_keys_configured`).
-- **HITL by default:** any external write action (email send, job application, Jira worklog submission) must pause at LangGraph `interrupt()` and execute only approved items on resume.
+- **HITL by default:** if future external write actions (email send, job application, Jira worklog submission) are added, they must pause at LangGraph `interrupt()` and execute only approved items on resume.
 - Keep external adapters behind `@runtime_checkable` `Protocol` interfaces so real APIs can be swapped in without modifying graphs.
 
 ### 5. Code & Documentation Standards
 - Keep LangGraph code readable and educational: every graph module should explain **which LangGraph concept it teaches** in its module docstring.
 - Avoid over-engineering: keep folders flat (no folder for a single file, no empty `services/` or `crud/` boilerplate layers).
-- Keep `integrations/` (low-level API/MCP clients & `Protocol`s) distinct from `tools/` (thin reusable `@tool` factories for LLM tool-calling only; one file per tool domain, never wrap deterministic post-approval writes in unnecessary `@tool`s).
+- Keep `integrations/` (low-level API/MCP clients & `Protocol`s) distinct from future `tools/` (thin reusable `@tool` factories for LLM tool-calling only).
 - Use an LLM tool-calling agent loop (`bind_tools` + `ToolNode`) only when steps are unpredictable; use deterministic Python nodes when steps are predictable.
-- For non-trivial subgraphs, keep node logic (`nodes.py`, top-level functions + `Deps` dataclass) separate from `StateGraph` wiring (`graph.py`, one screen).
+- For non-trivial graphs, keep node logic (`nodes.py`, top-level functions + `Deps` dataclass) separate from `StateGraph` wiring (`graph.py`, one screen).
 - Use role-based LLM routing (`get_llm(role)` + `config/models.yaml`) instead of hardcoding model names inside nodes.
 - Keep tests deterministic: inject stub/fake LLMs and `tmp_path` storage so `pytest` never makes network calls or requires API keys.
 - Run `ruff check personal_agent tests` and `pytest -v` in Docker before marking work complete.
 
 ## Repository Map
-- `config/` — declarative runtime config (`models.yaml`, `profile.yaml`)
+- `config/` — declarative runtime config (`models.yaml` with `triage` role, `profile.yaml` with user profile & job preferences)
 - `docs/` — human documentation (`LEARNING_GUIDE.md`, `integrations.md`)
-- `specs/` — feature specifications (`TEMPLATE.md`, `001`–`005`)
+- `specs/` — feature specifications (`TEMPLATE.md`, `001`–`010`)
 - `skills/LangGraph-init/` — evolving project-standard skill (`SKILL.md`)
 - `personal_agent/` — main Python package:
-  - `state.py` — pure LangGraph state schemas & trace reducer
-  - `agents_registry.py` — single source of truth for agent metadata, default prompts, and tool inspection
-  - `studio.py` — `langgraph dev` entrypoint exporting compiled graphs without custom checkpointers (referenced by `langgraph.json`)
-  - `runner.py` — async SQLite checkpointer & `AgentRunner`
-  - `scheduler.py` — APScheduler cron jobs with editable 5-field cron overrides (plus optional notification callback)
-  - `telegram_bot.py` — optional single-file Telegram long-polling entry point (fail-closed allowlist + HITL inline buttons)
-  - `config/` — typed `.env` settings, `runtime.py` (`data/runtime_config.json` write-only overrides for Telegram, provider API keys, webhook secret, model routing, prompts & triggers), profile loader & multi-model LLM factory
-  - `integrations/` — `Protocol` interfaces, default unconfigured adapters, and read-only `imap_email.py` (`ImapEmailClient`)
-  - `tools/` — reusable `@tool` factories (`email.py`, `jira.py`, one file per tool domain)
-  - `graphs/` — `supervisor.py` (with `ToolNode` read-only chat loop) and 2-file subgraphs (`email_jobs/`, `email_job_watch/`, `jira/`)
-  - `api/` — FastAPI JSON API (`app.py`); interactive UI is served externally via LangGraph Studio or Agent Chat UI against `langgraph dev` on port `2024`
-- `langgraph.json` — LangGraph CLI manifest exporting `supervisor`, `email_jobs`, `email_job_watch`, and `jira`
+  - `state.py` — `EmailJobWatchState` schema & trace reducer
+  - `studio.py` — `langgraph dev` entrypoint exporting `email_job_watch_graph` without a custom checkpointer (referenced by `langgraph.json`)
+  - `runner.py` — async SQLite checkpointer, `notified_emails` deduplication & `AgentRunner`
+  - `scheduler.py` — APScheduler cron job (`email_job_watch_3x`: daily 07:00, 11:00, 16:00) with silent-when-empty notification guard
+  - `telegram_bot.py` — Telegram long-polling entry point (fail-closed allowlist, `/watch` command, rich HTML job alerts)
+  - `config/` — typed `.env` settings, `runtime.py` (`data/runtime_config.json` write-only overrides), profile loader & multi-model LLM factory
+  - `integrations/` — read-only `EmailClient` `Protocol`, `UnconfiguredEmailClient`, and `ImapEmailClient` (`imap_email.py`)
+  - `graphs/email_job_watch/` — 2-file graph (`nodes.py` + `graph.py`) with inlined `JOB_WATCH_PROMPT`
+  - `api/` — FastAPI JSON API (`app.py`: discovery, runs, trigger, webhook, scheduler status)
+- `langgraph.json` — LangGraph CLI manifest exporting `email_job_watch`
 - `tests/` — flat deterministic pytest suite
 - `.devcontainer/` — VS Code Dev Container attached to Docker Compose

@@ -1,13 +1,13 @@
-"""Async runtime orchestrating the compiled supervisor graph and SQLite persistence.
+"""Async runtime orchestrating the Email Job Watch graph and SQLite persistence.
 
 LangGraph concepts taught in this module:
 - **Checkpointing (`AsyncSqliteSaver`)**: Stores graph snapshots keyed by
-  `configurable.thread_id` so conversations and paused approvals survive
-  process restarts.
-- **State Snapshots (`aget_state`)**: Lets the backend inspect current values
-  and pending `task.interrupts` without mutating graph state.
-- **Resuming (`Command(resume=decision)`)**: Feeds the human decision back into
-  the exact `interrupt()` call inside whichever subgraph paused the thread.
+  `configurable.thread_id` so run history survives process restarts.
+- **State Snapshots (`aget_state`)**: Lets the backend inspect final values and
+  execution traces without mutating graph state.
+- **External Deduplication**: Tracks seen `email_id` values in SQLite
+  (`notified_emails`) so scheduled checks skip already-inspected messages and
+  avoid redundant LLM calls.
 """
 
 from __future__ import annotations
@@ -22,21 +22,18 @@ import aiosqlite
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
-from langgraph.types import Command
 
 from personal_agent.config.models import get_llm
 from personal_agent.config.runtime import RuntimeConfigStore
 from personal_agent.config.settings import Settings, get_settings
-from personal_agent.graphs.supervisor import build_supervisor_graph
-from personal_agent.integrations.base import EmailClient, JiraClient, JobsClient
+from personal_agent.graphs.email_job_watch import build_email_job_watch_graph
+from personal_agent.integrations.base import EmailClient
 from personal_agent.integrations.imap_email import build_default_email_client
-from personal_agent.integrations.unconfigured import (
-    UnconfiguredJiraClient,
-    UnconfiguredJobsClient,
-)
 from personal_agent.state import utc_now_iso
 
-ScheduledTask = Literal["email_jobs", "email_job_watch", "jira_hours"]
+ScheduledTask = Literal["email_job_watch"]
+
+DEFAULT_WATCH_PROMPT = "Scheduled run: check unread emails for new job opportunities."
 
 _META_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS runs_meta (
@@ -58,21 +55,17 @@ CREATE TABLE IF NOT EXISTS notified_emails (
 
 
 class AgentRunner:
-    """Lifecycle wrapper around the LangGraph supervisor and SQLite checkpointer."""
+    """Lifecycle wrapper around the `email_job_watch` graph and SQLite checkpointer."""
 
     def __init__(
         self,
         settings: Settings | None = None,
         email_client: EmailClient | None = None,
-        jobs_client: JobsClient | None = None,
-        jira_client: JiraClient | None = None,
         llm_factory: Callable[[str], BaseChatModel] | None = None,
         runtime_config_store: RuntimeConfigStore | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.email_client: EmailClient = email_client or build_default_email_client(self.settings)
-        self.jobs_client: JobsClient = jobs_client or UnconfiguredJobsClient()
-        self.jira_client: JiraClient = jira_client or UnconfiguredJiraClient()
         self.runtime_config_store = runtime_config_store or RuntimeConfigStore(
             self.settings.runtime_config_path
         )
@@ -85,7 +78,7 @@ class AgentRunner:
         self._pending_seen_ids: list[str] = []
 
     async def startup(self) -> None:
-        """Open SQLite checkpointer & metadata table and compile the supervisor graph."""
+        """Open SQLite checkpointer & metadata tables and compile `email_job_watch`."""
         if self._graph is not None:
             return
 
@@ -111,10 +104,6 @@ class AgentRunner:
             await exit_stack.aclose()
             raise
 
-        email_client = self.email_client
-        jobs_client = self.jobs_client
-        jira_client = self.jira_client
-
         def _dynamic_llm(role: str) -> BaseChatModel:
             eff_settings = self.runtime_config_store.effective_settings(self.settings)
             eff_cfg = self.runtime_config_store.resolve(self.settings)
@@ -125,15 +114,13 @@ class AgentRunner:
             )
 
         llm_factory = self._llm_factory or _dynamic_llm
-        self._graph = build_supervisor_graph(
-            email_client=email_client,
-            jobs_client=jobs_client,
-            jira_client=jira_client,
+        self._graph = build_email_job_watch_graph(
+            email_client=self.email_client,
             checkpointer=checkpointer,
             llm_factory=llm_factory,
             settings=self.settings,
-            is_email_seen=self._is_email_seen,
-            mark_emails_seen=self._mark_emails_seen,
+            is_seen=self._is_email_seen,
+            mark_seen=self._mark_emails_seen,
             model_overrides_provider=lambda: self.runtime_config_store.resolve(
                 self.settings
             ).model_overrides,
@@ -182,24 +169,12 @@ class AgentRunner:
                 "AgentRunner is not started. Call `await runner.startup()` first."
             )
 
-    @staticmethod
-    def _extract_pending_interrupt(snapshot: Any) -> dict[str, Any] | None:
-        """Extract the first pending HITL interrupt payload from a StateSnapshot."""
-        for task in getattr(snapshot, "tasks", ()) or ():
-            interrupts = getattr(task, "interrupts", ()) or ()
-            for intr in interrupts:
-                value = getattr(intr, "value", intr)
-                if isinstance(value, dict):
-                    return value
-                return {"value": value}
-        return None
-
     async def _upsert_meta(
         self,
         *,
         thread_id: str,
         source: str,
-        intent: str | None,
+        intent: str,
         status: str,
         assistant_message: str,
         updated_at: str,
@@ -239,49 +214,38 @@ class AgentRunner:
         updated_at: str | None = None,
     ) -> dict[str, Any]:
         values = getattr(snapshot, "values", None) or {}
-        pending_interrupt = self._extract_pending_interrupt(snapshot)
-        status = "waiting_approval" if pending_interrupt is not None else "completed"
-
         assistant_message = str(values.get("assistant_message") or "")
-        if pending_interrupt is not None:
-            # Prefer the current interrupt summary while paused for review.
-            assistant_message = str(
-                pending_interrupt.get("summary")
-                or assistant_message
-                or "Waiting for human approval."
-            )
-        elif not assistant_message and meta:
+        if not assistant_message and meta:
             assistant_message = str(meta.get("assistant_message") or "")
 
         return {
             "thread_id": thread_id,
-            "status": status,
+            "status": "completed",
             "source": str(values.get("source") or (meta or {}).get("source") or "user"),
-            "intent": values.get("intent") or (meta or {}).get("intent"),
+            "intent": "email_job_watch",
             "assistant_message": assistant_message,
             "trace": list(values.get("trace") or []),
-            "pending_interrupt": pending_interrupt,
             "should_notify": bool(values.get("should_notify", False)),
             "opportunities": list(values.get("opportunities") or []),
             "updated_at": updated_at or (meta or {}).get("updated_at") or utc_now_iso(),
         }
 
-    async def _start_run_internal(
+    async def run_watch(
         self,
         *,
-        message: str,
-        thread_id: str | None,
-        source: str,
-        forced_intent: str | None,
+        source: str = "user",
+        thread_id: str | None = None,
+        prompt: str | None = None,
     ) -> dict[str, Any]:
+        """Run the `email_job_watch` graph once and persist trace + seen emails."""
         self._ensure_started()
         resolved_thread_id = thread_id or uuid4().hex[:12]
         config = {"configurable": {"thread_id": resolved_thread_id}}
+        effective_prompt = (prompt or "").strip() or DEFAULT_WATCH_PROMPT
 
         initial_state: dict[str, Any] = {
-            "messages": [HumanMessage(content=message)],
+            "messages": [HumanMessage(content=effective_prompt)],
             "source": source,
-            "forced_intent": forced_intent,
             "assistant_message": "",
         }
         await self._graph.ainvoke(initial_state, config=config)
@@ -299,83 +263,18 @@ class AgentRunner:
         )
         return response
 
-    async def start_run(
-        self,
-        message: str,
-        thread_id: str | None = None,
-        source: str = "user",
-    ) -> dict[str, Any]:
-        """Start (or continue) a supervisor run for a user message."""
-        return await self._start_run_internal(
-            message=message,
-            thread_id=thread_id,
-            source=source,
-            forced_intent=None,
-        )
-
     async def trigger_scheduled(
         self,
-        task: ScheduledTask,
+        task: ScheduledTask = "email_job_watch",
         *,
         prompt: str | None = None,
     ) -> dict[str, Any]:
-        """Launch a scheduled workflow bypassing LLM intent classification."""
-        if task not in ("email_jobs", "email_job_watch", "jira_hours"):
+        """Launch a scheduled `email_job_watch` run."""
+        if task != "email_job_watch":
             raise ValueError(
-                f"Unsupported scheduled task '{task}'. "
-                "Expected 'email_jobs', 'email_job_watch', or 'jira_hours'."
+                f"Unsupported scheduled task '{task}'. Expected 'email_job_watch'."
             )
-        default_prompts = {
-            "email_jobs": "Scheduled run: triage unread emails and review matching jobs.",
-            "email_job_watch": "Scheduled run: check unread emails for new job opportunities.",
-            "jira_hours": "Scheduled run: propose daily Jira worklogs.",
-        }
-        effective_prompt = (prompt or "").strip() or default_prompts[task]
-        return await self._start_run_internal(
-            message=effective_prompt,
-            thread_id=None,
-            source="scheduler",
-            forced_intent=task,
-        )
-
-    async def resume_run(self, thread_id: str, decision: dict[str, Any]) -> dict[str, Any]:
-        """Resume a paused HITL run with `Command(resume=decision)`.
-
-        Raises:
-            KeyError: If `thread_id` does not exist.
-            ValueError: If the thread exists but has no pending interrupt.
-        """
-        self._ensure_started()
-        meta = await self._fetch_meta(thread_id)
-        config = {"configurable": {"thread_id": thread_id}}
-        snapshot = await self._graph.aget_state(config)
-        values = getattr(snapshot, "values", None) or {}
-
-        if meta is None and not values:
-            raise KeyError(f"Unknown run thread_id: '{thread_id}'.")
-
-        pending_interrupt = self._extract_pending_interrupt(snapshot)
-        if pending_interrupt is None:
-            raise ValueError(f"Run '{thread_id}' is not waiting for approval.")
-
-        await self._graph.ainvoke(Command(resume=decision), config=config)
-        updated_snapshot = await self._graph.aget_state(config)
-        now = utc_now_iso()
-        response = self._build_response(
-            thread_id,
-            updated_snapshot,
-            meta=meta,
-            updated_at=now,
-        )
-        await self._upsert_meta(
-            thread_id=thread_id,
-            source=response["source"],
-            intent=response["intent"],
-            status=response["status"],
-            assistant_message=response["assistant_message"],
-            updated_at=now,
-        )
-        return response
+        return await self.run_watch(source="scheduler", prompt=prompt)
 
     async def list_runs(self) -> list[dict[str, Any]]:
         """List recorded runs ordered by most recently updated first."""
@@ -396,7 +295,7 @@ class AgentRunner:
         return runs
 
     async def get_run(self, thread_id: str) -> dict[str, Any] | None:
-        """Fetch a single run's full state, trace, and pending interrupt (or None)."""
+        """Fetch a single run's full state and trace (or None)."""
         self._ensure_started()
         meta = await self._fetch_meta(thread_id)
         config = {"configurable": {"thread_id": thread_id}}

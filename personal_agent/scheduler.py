@@ -1,8 +1,7 @@
-"""APScheduler integration for recurring Personal Agent tasks.
+"""APScheduler integration for the recurring Email Job Opportunity Watcher.
 
-Schedules weekday runs against :meth:`AgentRunner.trigger_scheduled`:
-- ``email_jobs_morning``: Mon-Fri at 09:00 -> ``email_jobs``
-- ``jira_hours_eod``: Mon-Fri at 17:30 -> ``jira_hours``
+Schedules daily runs against :meth:`AgentRunner.trigger_scheduled`:
+- ``email_job_watch_3x``: Daily at 07:00, 11:00, and 16:00 -> ``email_job_watch``
 """
 
 from __future__ import annotations
@@ -19,18 +18,9 @@ from personal_agent.config.settings import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
-ScheduledTask = Literal["email_jobs", "email_job_watch", "jira_hours"]
+ScheduledTask = Literal["email_job_watch"]
 
 JOB_SPECS: tuple[dict[str, Any], ...] = (
-    {
-        "id": "email_jobs_morning",
-        "name": "Morning Email & Job Check",
-        "task": "email_jobs",
-        "cron": "0 9 * * mon-fri",
-        "schedule": "Mon-Fri 09:00",
-        "prompt": "Scheduled run: triage unread emails and review matching jobs.",
-        "enabled": True,
-    },
     {
         "id": "email_job_watch_3x",
         "name": "Job Opportunity Email Watch (3x/day)",
@@ -38,15 +28,6 @@ JOB_SPECS: tuple[dict[str, Any], ...] = (
         "cron": "0 7,11,16 * * *",
         "schedule": "Daily 07:00, 11:00, 16:00",
         "prompt": "Scheduled run: check unread emails for new job opportunities.",
-        "enabled": True,
-    },
-    {
-        "id": "jira_hours_eod",
-        "name": "End-of-Day Jira Hours",
-        "task": "jira_hours",
-        "cron": "30 17 * * mon-fri",
-        "schedule": "Mon-Fri 17:30",
-        "prompt": "Scheduled run: propose daily Jira worklogs.",
         "enabled": True,
     },
 )
@@ -62,13 +43,13 @@ def validate_cron_expression(cron_expr: str) -> str:
     except Exception as exc:
         raise ValueError(
             f"Invalid cron expression {cron_expr!r}. "
-            "Expected 5 fields like '0 9 * * mon-fri'."
+            "Expected 5 fields like '0 7,11,16 * * *'."
         ) from exc
     return normalized
 
 
 class AgentScheduler:
-    """Manages weekday cron jobs for the Personal Agent runner."""
+    """Manages cron jobs for the `email_job_watch` runner."""
 
     def __init__(
         self,
@@ -121,14 +102,14 @@ class AgentScheduler:
         self.start()
 
     async def _run_job(self, job_id: str, task: ScheduledTask) -> None:
-        """Execute a scheduled task while isolating failures from the scheduler loop."""
+        """Execute a scheduled watch while isolating failures and skipping empty alerts."""
         logger.info("Running scheduled job %s (task=%s)", job_id, task)
         raw_spec = next((s for s in JOB_SPECS if s["id"] == job_id), None)
         prompt = self._effective_job_spec(raw_spec)["prompt"] if raw_spec else None
         try:
             run = await self.runner.trigger_scheduled(task, prompt=prompt)
             if self._on_run_complete is not None and isinstance(run, dict):
-                if task == "email_job_watch" and not run.get("should_notify"):
+                if not run.get("should_notify"):
                     logger.info(
                         "Scheduled job %s found no new job opportunities; skipping notification",
                         job_id,
