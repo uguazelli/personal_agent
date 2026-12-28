@@ -1,11 +1,5 @@
-# Per-role LLM routing configuration.
-# Change provider/model here to swap models without editing Python code.
-# Supported providers:
-#   - openrouter (default; uses OPENROUTER_API_KEY)
-#   - gemini     (optional extra: `uv sync --extra gemini`)
-#   - anthropic  (optional extra: `uv sync --extra anthropic`)
-#   - openai     (uses OPENAI_API_KEY)
-#   - ollama     (optional extra: `uv sync --extra ollama`)
+# Per-role LLM routing configuration (OpenRouter).
+# Change `model` here to swap models without editing Python code.
 
 roles:
   triage:

@@ -2,46 +2,26 @@
 
 from __future__ import annotations
 
-import json
 from email.message import EmailMessage as MimeEmail
 from pathlib import Path
 from typing import Any
 
-from langchain_core.messages import AIMessage
-
 from personal_agent.config.settings import Settings
 from personal_agent.graphs.email_job_watch import build_email_job_watch_graph
-from personal_agent.integrations.base import EmailMessage
+from personal_agent.integrations.base import EmailMessage, UnconfiguredEmailClient
 from personal_agent.integrations.imap_email import (
     ImapEmailClient,
     _parse_mime_message,
     build_default_email_client,
 )
-from personal_agent.integrations.unconfigured import UnconfiguredEmailClient
-from personal_agent.runner import AgentRunner
-from personal_agent.scheduler import JOB_SPECS, AgentScheduler
+from personal_agent.scheduler import JOB_CRON, JOB_ID, AgentScheduler
 from personal_agent.telegram_bot import format_job_opportunities_html
-from tests.fakes import FakeEmailClient
-
-
-class _FakeStructuredLLM:
-    """Stub LLM compatible with `invoke_structured`."""
-
-    def __init__(self, payload: dict[str, Any]) -> None:
-        self.payload = payload
-        self.calls = 0
-
-    def with_structured_output(self, _schema: Any) -> Any:
-        raise NotImplementedError("Use JSON fallback in unit tests")
-
-    async def ainvoke(self, _messages: Any) -> AIMessage:
-        self.calls += 1
-        return AIMessage(content=json.dumps(self.payload))
+from tests.fakes import FakeEmailClient, FakeStructuredLLM
 
 
 def _make_settings(tmp_path: Path) -> Settings:
     return Settings(
-        sqlite_db_path=str(tmp_path / "checkpoints.db"),
+        sqlite_db_path=str(tmp_path / "notified_emails.db"),
         models_config_path="config/models.yaml",
         profile_config_path="config/profile.yaml",
         scheduler_enabled=False,
@@ -54,14 +34,14 @@ def _make_settings(tmp_path: Path) -> Settings:
 
 async def test_empty_inbox_skips_llm_and_stays_silent(tmp_path: Path) -> None:
     email_client = FakeEmailClient(emails=[])
-    llm = _FakeStructuredLLM({"decisions": []})
+    llm = FakeStructuredLLM({"decisions": []})
     graph = build_email_job_watch_graph(
         email_client=email_client,
         llm_factory=lambda _role: llm,
         settings=_make_settings(tmp_path),
     )
 
-    result = await graph.ainvoke({"source": "scheduler"})
+    result = await graph.ainvoke({})
 
     assert llm.calls == 0
     assert result["should_notify"] is False
@@ -78,8 +58,7 @@ async def test_non_job_emails_mark_seen_and_stay_silent(tmp_path: Path) -> None:
             received_at="2026-12-27T07:00:00-03:00",
         )
     ]
-    seen: set[str] = set()
-    llm = _FakeStructuredLLM(
+    llm = FakeStructuredLLM(
         {
             "decisions": [
                 {
@@ -97,22 +76,19 @@ async def test_non_job_emails_mark_seen_and_stay_silent(tmp_path: Path) -> None:
         email_client=FakeEmailClient(emails=emails),
         llm_factory=lambda _role: llm,
         settings=_make_settings(tmp_path),
-        is_seen=lambda eid: eid in seen,
-        mark_seen=lambda eids: seen.update(eids),
     )
 
-    first = await graph.ainvoke({"source": "scheduler"})
+    first = await graph.ainvoke({})
     assert llm.calls == 1
     assert first["should_notify"] is False
     assert first["opportunities"] == []
-    assert "msg-news-1" in seen
 
-    second = await graph.ainvoke({"source": "scheduler"})
+    second = await graph.ainvoke({})
     assert llm.calls == 1  # skipped on second run
     assert second["should_notify"] is False
 
 
-async def test_runner_persists_seen_emails_and_notifies_once(tmp_path: Path) -> None:
+async def test_graph_persists_seen_emails_and_notifies_once(tmp_path: Path) -> None:
     emails = [
         EmailMessage(
             id="msg-job-1",
@@ -129,7 +105,7 @@ async def test_runner_persists_seen_emails_and_notifies_once(tmp_path: Path) -> 
             received_at="2026-12-27T06:55:00-03:00",
         ),
     ]
-    llm = _FakeStructuredLLM(
+    llm = FakeStructuredLLM(
         {
             "decisions": [
                 {
@@ -149,30 +125,25 @@ async def test_runner_persists_seen_emails_and_notifies_once(tmp_path: Path) -> 
             ]
         }
     )
-    settings = _make_settings(tmp_path)
-    runner = AgentRunner(
-        settings=settings,
+    graph = build_email_job_watch_graph(
         email_client=FakeEmailClient(emails=emails),
         llm_factory=lambda _role: llm,
+        settings=_make_settings(tmp_path),
     )
-    await runner.startup()
-    try:
-        first = await runner.run_watch(source="scheduler")
-        assert first["should_notify"] is True
-        assert len(first["opportunities"]) == 1
-        opp = first["opportunities"][0]
-        assert opp["company"] == "Acme Labs"
-        assert opp["role"] == "Staff AI Engineer"
-        assert opp["score"] == 92
-        assert "Staff AI Engineer" in first["assistant_message"]
+    first = await graph.ainvoke({})
+    assert first["should_notify"] is True
+    assert len(first["opportunities"]) == 1
+    opp = first["opportunities"][0]
+    assert opp["company"] == "Acme Labs"
+    assert opp["role"] == "Staff AI Engineer"
+    assert opp["score"] == 92
+    assert "Staff AI Engineer" in first["assistant_message"]
 
-        # Second run sees the persisted SQLite records and skips LLM entirely.
-        second = await runner.run_watch(source="scheduler")
-        assert second["should_notify"] is False
-        assert second["opportunities"] == []
-        assert llm.calls == 1
-    finally:
-        await runner.shutdown()
+    # Second run sees the persisted SQLite records and skips LLM entirely.
+    second = await graph.ainvoke({})
+    assert second["should_notify"] is False
+    assert second["opportunities"] == []
+    assert llm.calls == 1
 
 
 def test_format_job_opportunities_html_escapes_and_formats() -> None:
@@ -210,20 +181,17 @@ def test_format_job_opportunities_html_escapes_and_formats() -> None:
 
 
 async def test_scheduler_spec_3x_daily_and_suppresses_silent_notify(tmp_path: Path) -> None:
-    spec = next(s for s in JOB_SPECS if s["id"] == "email_job_watch_3x")
-    assert spec["task"] == "email_job_watch"
-    assert spec["cron"] == "0 7,11,16 * * *"
-    assert spec["enabled"] is True
+    assert JOB_ID == "email_job_watch_3x"
+    assert JOB_CRON == "0 7,11,16 * * *"
 
     notified: list[dict[str, Any]] = []
 
-    class _StubRunner:
+    class _StubGraph:
         def __init__(self, should_notify: bool) -> None:
             self.should_notify = should_notify
 
-        async def run_watch(self, *, source: str = "scheduler") -> dict[str, Any]:
+        async def ainvoke(self, _state: dict[str, Any]) -> dict[str, Any]:
             return {
-                "source": source,
                 "should_notify": self.should_notify,
                 "assistant_message": "ok",
             }
@@ -232,7 +200,7 @@ async def test_scheduler_spec_3x_daily_and_suppresses_silent_notify(tmp_path: Pa
         notified.append(run)
 
     silent_scheduler = AgentScheduler(
-        runner=_StubRunner(should_notify=False),
+        graph=_StubGraph(should_notify=False),
         settings=_make_settings(tmp_path),
         on_run_complete=_on_complete,
     )
@@ -240,7 +208,7 @@ async def test_scheduler_spec_3x_daily_and_suppresses_silent_notify(tmp_path: Pa
     assert notified == []
 
     alert_scheduler = AgentScheduler(
-        runner=_StubRunner(should_notify=True),
+        graph=_StubGraph(should_notify=True),
         settings=_make_settings(tmp_path),
         on_run_complete=_on_complete,
     )

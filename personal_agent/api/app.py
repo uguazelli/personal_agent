@@ -1,35 +1,29 @@
-"""FastAPI backend exposing triggers, webhooks, and scheduler status."""
+"""FastAPI backend exposing trigger and scheduler status endpoints."""
 
 from __future__ import annotations
 
-import hmac
 import logging
 from contextlib import asynccontextmanager
-from typing import Any, Literal
+from typing import Any
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from personal_agent.config.settings import Settings, get_settings
-from personal_agent.runner import AgentRunner
+from personal_agent.graphs.email_job_watch import build_email_job_watch_graph
 from personal_agent.scheduler import AgentScheduler
 from personal_agent.telegram_bot import TelegramBotService
 
 logger = logging.getLogger(__name__)
 
-VALID_TASKS: tuple[Literal["email_job_watch"], ...] = ("email_job_watch",)
-
 
 def _redact_secrets(text: str, settings: Settings) -> str:
-    """Ensure API key / token values never appear in error messages or responses."""
+    """Ensure API key / token / password values never appear in logs or errors."""
     sanitized = text
     for secret in (
         settings.openrouter_api_key,
-        settings.google_api_key,
-        settings.anthropic_api_key,
-        settings.openai_api_key,
         settings.telegram_bot_token,
-        settings.webhook_secret,
+        settings.imap_password,
     ):
         if secret and len(secret) >= 4:
             sanitized = sanitized.replace(secret, "[REDACTED]")
@@ -37,30 +31,29 @@ def _redact_secrets(text: str, settings: Settings) -> str:
 
 
 def create_app(
-    runner: AgentRunner | None = None,
+    graph: Any | None = None,
     settings: Settings | None = None,
     telegram_bot: TelegramBotService | None = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application instance.
 
-    Accepts injected ``runner``, ``settings``, and ``telegram_bot`` for
+    Accepts injected ``graph``, ``settings``, and ``telegram_bot`` for
     deterministic testing.
     """
     resolved_settings = settings or get_settings()
-    resolved_runner = runner or AgentRunner(settings=resolved_settings)
+    resolved_graph = graph or build_email_job_watch_graph(settings=resolved_settings)
     resolved_telegram_bot = telegram_bot or TelegramBotService(
-        runner=resolved_runner,
+        graph=resolved_graph,
         settings=resolved_settings,
     )
     scheduler = AgentScheduler(
-        runner=resolved_runner,
+        graph=resolved_graph,
         settings=resolved_settings,
         on_run_complete=resolved_telegram_bot.notify_run,
     )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        await resolved_runner.startup()
         scheduler.start()
         await resolved_telegram_bot.start()
         try:
@@ -68,7 +61,6 @@ def create_app(
         finally:
             await resolved_telegram_bot.stop()
             scheduler.stop()
-            await resolved_runner.shutdown()
 
     api = FastAPI(
         title="Personal Agent — Email Job Watch",
@@ -76,11 +68,6 @@ def create_app(
         version="0.1.0",
         lifespan=lifespan,
     )
-
-    api.state.settings = resolved_settings
-    api.state.runner = resolved_runner
-    api.state.scheduler = scheduler
-    api.state.telegram_bot = resolved_telegram_bot
 
     @api.exception_handler(Exception)
     async def unhandled_exception_handler(
@@ -102,30 +89,16 @@ def create_app(
             "graphs": ["email_job_watch"],
         }
 
-    @api.post("/api/trigger/{task}")
-    async def trigger_watch(task: str) -> dict[str, Any]:
-        if task not in VALID_TASKS:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Invalid task {task!r}. Expected one of: {', '.join(VALID_TASKS)}.",
-            )
-        return await resolved_runner.run_watch(source="api")
-
-    @api.post("/api/webhooks/{task}")
-    async def trigger_webhook(
-        task: str,
-        x_webhook_token: str | None = Header(default=None, alias="X-Webhook-Token"),
-    ) -> dict[str, Any]:
-        if task not in VALID_TASKS:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Invalid task {task!r}. Expected one of: {', '.join(VALID_TASKS)}.",
-            )
-        if resolved_settings.webhook_secret:
-            provided = (x_webhook_token or "").strip()
-            if not provided or not hmac.compare_digest(provided, resolved_settings.webhook_secret):
-                raise HTTPException(status_code=401, detail="Invalid or missing webhook token.")
-        return await resolved_runner.run_watch(source="webhook")
+    @api.post("/api/trigger/email_job_watch")
+    async def trigger_watch() -> dict[str, Any]:
+        result = await resolved_graph.ainvoke({})
+        return {
+            "source": "api",
+            "should_notify": bool(result.get("should_notify", False)),
+            "opportunities": list(result.get("opportunities") or []),
+            "assistant_message": str(result.get("assistant_message") or ""),
+            "trace": list(result.get("trace") or []),
+        }
 
     @api.get("/api/scheduler")
     async def get_scheduler_status() -> dict[str, Any]:

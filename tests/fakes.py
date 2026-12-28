@@ -1,6 +1,8 @@
-"""In-memory fake read-only email client strictly for deterministic pytest runs."""
+"""In-memory fake doubles strictly for deterministic pytest runs."""
 
 from __future__ import annotations
+
+from typing import Any
 
 from personal_agent.integrations.base import EmailMessage
 
@@ -32,5 +34,26 @@ class FakeEmailClient:
             list(emails) if emails is not None else default_emails()
         )
 
-    def list_unread(self) -> list[EmailMessage]:
-        return [e for e in self.emails if not e.is_read]
+    def list_recent(self) -> list[EmailMessage]:
+        return list(self.emails)
+
+
+class _FakeStructuredRunner:
+    def __init__(self, parent: FakeStructuredLLM, schema: type[Any]) -> None:
+        self._parent = parent
+        self._schema = schema
+
+    async def ainvoke(self, _messages: Any) -> Any:
+        self._parent.calls += 1
+        return self._schema.model_validate(self._parent.payload)
+
+
+class FakeStructuredLLM:
+    """Stub LLM implementing `.with_structured_output(schema).ainvoke(...)`."""
+
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self.payload = payload
+        self.calls = 0
+
+    def with_structured_output(self, schema: type[Any]) -> _FakeStructuredRunner:
+        return _FakeStructuredRunner(self, schema)

@@ -5,7 +5,7 @@ Instructions for AI coding agents working in this repository.
 ## Project Purpose
 A focused **LangGraph Email Job Opportunity Watcher** built primarily for **learning agent architecture**:
 - Read-only IMAP inbox scanning (`ImapEmailClient` behind the `EmailClient` `Protocol`)
-- SQLite `notified_emails` deduplication (`aiosqlite`)
+- SQLite `notified_emails` deduplication inside graph nodes (stdlib `sqlite3`)
 - Multi-model routing via **OpenRouter** (role-based config in `config/models.yaml`)
 - Scheduled 3x/day runs via APScheduler (`0 7,11,16 * * *`)
 - Silent-when-empty **Telegram** HTML alerts (`/scan_job_emails` + fail-closed allowlist)
@@ -63,18 +63,17 @@ If a spec does not change the standard, explicitly write `Skill Impact: None` in
 ## Repository Map
 - `config/` — declarative runtime config (`models.yaml` with `triage` role, `profile.yaml` with user profile & job preferences)
 - `docs/` — human documentation (`LEARNING_GUIDE.md`, `integrations.md`)
-- `specs/` — feature specifications (`TEMPLATE.md`, `001`–`011`)
+- `specs/` — feature specifications (`TEMPLATE.md`, `001`–`012`)
 - `skills/LangGraph-init/` — evolving project-standard skill (`SKILL.md`)
 - `personal_agent/` — main Python package:
-  - `state.py` — `EmailJobWatchState` schema & trace reducer
-  - `studio.py` — `langgraph dev` entrypoint exporting `email_job_watch_graph` without a custom checkpointer (referenced by `langgraph.json`)
-  - `runner.py` — minimal async runner with SQLite `notified_emails` deduplication & `run_watch()`
-  - `scheduler.py` — APScheduler cron job (`email_job_watch_3x`: daily 07:00, 11:00, 16:00) with silent-when-empty notification guard
-  - `telegram_bot.py` — Telegram long-polling entry point (fail-closed allowlist, `/scan_job_emails` command, `/` menu registration, rich HTML job alerts)
-  - `config/` — typed `.env` settings (`settings.py`), profile loader & multi-model LLM factory (`models.py`)
-  - `integrations/` — read-only `EmailClient` `Protocol`, `UnconfiguredEmailClient`, and `ImapEmailClient` (`imap_email.py`)
-  - `graphs/email_job_watch/` — 2-file graph (`nodes.py` + `graph.py`) with inlined `JOB_WATCH_PROMPT`
-  - `api/` — FastAPI JSON API (`app.py`: discovery, trigger, webhook, scheduler status)
+  - `state.py` — `EmailJobWatchState` schema & `operator.add` trace reducer
+  - `studio.py` — `langgraph dev` entrypoint exporting `email_job_watch_graph` (referenced by `langgraph.json`)
+  - `scheduler.py` — APScheduler cron job (`email_job_watch_3x`: daily 07:00, 11:00, 16:00) invoking `graph.ainvoke({})` with silent-when-empty alerts
+  - `telegram_bot.py` — Telegram long-polling entry point (fail-closed allowlist, `/scan_job_emails` invoking `graph.ainvoke({})`, `/` menu registration, rich HTML job alerts)
+  - `config/` — typed `.env` settings (`settings.py`), nested profile loader & OpenRouter LLM factory (`models.py`)
+  - `integrations/` — read-only `EmailClient` `Protocol` & `UnconfiguredEmailClient` (`base.py`), plus `ImapEmailClient` (`imap_email.py`)
+  - `graphs/email_job_watch/` — 2-file graph (`nodes.py` + `graph.py`) with inlined `JOB_WATCH_PROMPT`, self-contained stdlib `sqlite3` `notified_emails` deduplication, and direct `.with_structured_output()`
+  - `api/` — FastAPI JSON API (`app.py`: discovery, trigger, scheduler status)
 - `langgraph.json` — LangGraph CLI manifest exporting `email_job_watch`
-- `tests/` — flat deterministic pytest suite
+- `tests/` — flat deterministic pytest suite with shared doubles in `tests/fakes.py`
 - `.devcontainer/` — VS Code Dev Container attached to Docker Compose

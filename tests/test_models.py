@@ -1,4 +1,4 @@
-"""Tests for model configuration, multi-model LLM factory, and scheduler."""
+"""Tests for model configuration, OpenRouter LLM factory, profile loading, and scheduler."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from personal_agent.config.models import (
     load_model_configs,
 )
 from personal_agent.config.settings import Settings, load_profile
-from personal_agent.scheduler import AgentScheduler
+from personal_agent.scheduler import JOB_ID, AgentScheduler
 
 EXPECTED_ROLES = {"triage"}
 
@@ -60,7 +60,7 @@ def test_get_model_label_unknown_role_raises() -> None:
         get_model_label("nonexistent_role")
 
 
-def test_get_llm_unknown_provider_raises(tmp_path: Path) -> None:
+def test_get_llm_unsupported_provider_raises(tmp_path: Path) -> None:
     bad_yaml = tmp_path / "models.yaml"
     bad_yaml.write_text(
         "roles:\n"
@@ -77,33 +77,39 @@ def test_get_llm_unknown_provider_raises(tmp_path: Path) -> None:
         get_llm("triage", settings=settings)
 
 
-def test_load_profile_fallbacks(tmp_path: Path) -> None:
+def test_load_profile_nested_schema_and_fallbacks(tmp_path: Path) -> None:
     missing = load_profile(tmp_path / "does_not_exist.yaml")
-    assert missing["name"] == "Developer"
-    assert missing["target_roles"] == []
-    assert "daily_jira_target_hours" not in missing
+    assert missing["user"]["name"] == "Developer"
+    assert missing["job_preferences"]["target_roles"] == []
+    assert "name" not in missing
 
     empty_yaml = tmp_path / "empty.yaml"
     empty_yaml.write_text("", encoding="utf-8")
     empty = load_profile(empty_yaml)
-    assert empty["skills"] == []
+    assert empty["job_preferences"]["skills"] == []
+
+    real = load_profile("config/profile.yaml")
+    assert "user" in real and "job_preferences" in real
+    assert "name" not in real
+    assert "target_roles" not in real
+    assert "skills" not in real
 
 
 @pytest.mark.asyncio
 async def test_scheduler_starts_with_watch_job_and_invalid_tz_fallback() -> None:
-    class DummyRunner:
-        async def run_watch(self, *, source: str = "scheduler") -> None:
-            pass
+    class DummyGraph:
+        async def ainvoke(self, _state: dict) -> dict:
+            return {}
 
     settings = Settings(scheduler_enabled=True, timezone="Invalid/Timezone")
-    scheduler = AgentScheduler(runner=DummyRunner(), settings=settings)
+    scheduler = AgentScheduler(graph=DummyGraph(), settings=settings)
     scheduler.start()
     try:
         status = scheduler.status()
         assert status["enabled"] is True
         assert status["running"] is True
         job_ids = {job["id"] for job in status["jobs"]}
-        assert job_ids == {"email_job_watch_3x"}
+        assert job_ids == {JOB_ID}
         assert all(job["next_run_time"] is not None for job in status["jobs"])
     finally:
         scheduler.stop()

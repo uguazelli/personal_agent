@@ -1,4 +1,4 @@
-"""Domain models and Protocols defining the read-only email adapter.
+"""Domain models, Protocol, and safe default for the read-only email adapter.
 
 LangGraph nodes depend only on the `EmailClient` Protocol. Real IMAP or API
 adapters plug in behind this contract without touching graph logic, while
@@ -20,11 +20,17 @@ class EmailMessage(BaseModel):
     subject: str
     body: str
     received_at: str
-    is_read: bool = False
 
 
 @runtime_checkable
 class EmailClient(Protocol):
     """Read-only adapter contract for fetching recent emails."""
 
-    def list_unread(self) -> list[EmailMessage]: ...
+    def list_recent(self) -> list[EmailMessage]: ...
+
+
+class UnconfiguredEmailClient:
+    """No-op `EmailClient` used until IMAP credentials are configured."""
+
+    def list_recent(self) -> list[EmailMessage]:
+        return []

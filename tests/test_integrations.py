@@ -23,5 +23,5 @@ def test_email_clients_implement_protocol() -> None:
     assert isinstance(imap_client, EmailClient)
     assert isinstance(fake, EmailClient)
 
-    assert unconfigured.list_unread() == []
-    assert len(fake.list_unread()) == 2
+    assert unconfigured.list_recent() == []
+    assert len(fake.list_recent()) == 2

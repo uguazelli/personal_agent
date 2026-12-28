@@ -1,12 +1,10 @@
 [project]
 name = "personal-agent"
 version = "0.1.0"
-description = "Personal AI assistant built with LangGraph, OpenRouter multi-model routing, FastAPI, and HITL approvals"
+description = "Focused LangGraph Email Job Opportunity Watcher with OpenRouter, FastAPI, and Telegram alerts"
 requires-python = ">=3.11"
 dependencies = [
     "langgraph>=0.3.0",
-    "langgraph-checkpoint-sqlite>=2.0.0",
-    "aiosqlite>=0.20.0",
     "langchain-core>=0.3.0",
     "langchain-openai>=0.3.0",
     "fastapi>=0.115.0",
@@ -15,14 +13,8 @@ dependencies = [
     "pydantic>=2.9.0",
     "pydantic-settings>=2.6.0",
     "pyyaml>=6.0.2",
-    "python-dotenv>=1.0.1",
     "python-telegram-bot>=21.0",
 ]
-
-[project.optional-dependencies]
-gemini = ["langchain-google-genai>=2.0.0"]
-anthropic = ["langchain-anthropic>=0.3.0"]
-ollama = ["langchain-ollama>=0.2.0"]
 
 [dependency-groups]
 dev = [
@@ -52,23 +44,14 @@ select = ["E", "F", "I", "UP"]
 [tool.pyrefly]
 search-path = ["."]
 ignore-missing-imports = [
-    "aiosqlite",
-    "aiosqlite.*",
     "apscheduler",
     "apscheduler.*",
-    "dotenv",
     "fastapi",
     "fastapi.*",
     "httpx",
     "httpx.*",
-    "langchain_anthropic",
-    "langchain_anthropic.*",
     "langchain_core",
     "langchain_core.*",
-    "langchain_google_genai",
-    "langchain_google_genai.*",
-    "langchain_ollama",
-    "langchain_ollama.*",
     "langchain_openai",
     "langchain_openai.*",
     "langgraph",
@@ -79,8 +62,6 @@ ignore-missing-imports = [
     "pydantic_settings.*",
     "pytest",
     "pytest.*",
-    "starlette",
-    "starlette.*",
     "telegram",
     "telegram.*",
     "uvicorn",

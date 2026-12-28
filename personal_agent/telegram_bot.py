@@ -1,9 +1,9 @@
-"""Single-file Telegram long-polling entry point sharing `AgentRunner`.
+"""Single-file Telegram long-polling entry point calling the compiled graph.
 
 LangGraph concepts taught in this module:
-- **Multi-Channel Entry Point**: Telegram calls the exact same `AgentRunner`
-  (`run_watch(source="telegram")`) as FastAPI and APScheduler without
-  modifying the graph or any node.
+- **Multi-Channel Entry Point**: Telegram calls the exact same compiled
+  `email_job_watch` graph (`await graph.ainvoke({})`) as FastAPI and
+  APScheduler without modifying the graph or any node.
 - **Silent-When-Empty Alerts**: Scheduled watcher notifications skip sending
   when `should_notify` is False so your phone only pings on real job leads.
 - **Fail-Closed Security**: Every incoming command checks
@@ -30,18 +30,17 @@ TELEGRAM_COMMANDS: tuple[tuple[str, str], ...] = (
 
 
 class TelegramBotService:
-    """Manages a `python-telegram-bot` polling bot tied to `AgentRunner`."""
+    """Manages a `python-telegram-bot` polling bot tied to `email_job_watch`."""
 
     def __init__(
         self,
-        runner: Any,
+        graph: Any,
         settings: Settings | None = None,
     ) -> None:
-        self.runner = runner
+        self.graph = graph
         self.settings = settings or get_settings()
         self._app: Any | None = None
         self._running = False
-        self._last_error: str | None = None
 
     def _allowed_user_ids(self) -> tuple[int, ...]:
         return parse_allowed_user_ids(self.settings.telegram_allowed_user_ids)
@@ -58,18 +57,15 @@ class TelegramBotService:
 
     async def start(self) -> None:
         """Start Telegram polling when enabled, token is set, and allowlist is non-empty."""
-        self._last_error = None
         allowed = self._allowed_user_ids()
 
         if not self.settings.telegram_enabled:
             logger.info("Telegram bot disabled; skipping start")
             return
         if not self.settings.telegram_bot_token:
-            self._last_error = "Missing TELEGRAM_BOT_TOKEN."
             logger.warning("Telegram bot enabled but token is missing")
             return
         if not allowed:
-            self._last_error = "Missing TELEGRAM_ALLOWED_USER_IDS (fail-closed)."
             logger.warning("Telegram bot enabled but allowlist is empty")
             return
         if self._running:
@@ -99,10 +95,10 @@ class TelegramBotService:
             self._running = True
             logger.info("Telegram bot started (allowed_users=%d)", len(allowed))
         except Exception as exc:
-            self._last_error = _redact_token(str(exc), self.settings.telegram_bot_token)
+            error_msg = _redact_token(str(exc), self.settings.telegram_bot_token)
             self._app = None
             self._running = False
-            logger.exception("Failed to start Telegram bot: %s", self._last_error)
+            logger.exception("Failed to start Telegram bot: %s", error_msg)
 
     async def stop(self) -> None:
         """Stop polling gracefully if running."""
@@ -121,18 +117,6 @@ class TelegramBotService:
             logger.info("Telegram bot stopped")
         except Exception:
             logger.exception("Error while stopping Telegram bot")
-
-    def status(self) -> dict[str, Any]:
-        """Return a secret-free status snapshot."""
-        allowed = self._allowed_user_ids()
-        return {
-            "enabled": self.settings.telegram_enabled,
-            "running": self._running,
-            "configured": bool(self.settings.telegram_bot_token and allowed),
-            "token_configured": bool(self.settings.telegram_bot_token),
-            "allowed_user_count": len(allowed),
-            "last_error": self._last_error,
-        }
 
     async def notify_run(self, run: dict[str, Any]) -> None:
         """Push detected job opportunities to all allowed users (silent when empty)."""
@@ -188,7 +172,7 @@ class TelegramBotService:
         if not self._is_authorized(user_id):
             await update.effective_message.reply_text("Unauthorized.")
             return
-        run = await self.runner.run_watch(source="telegram")
+        run = await self.graph.ainvoke({})
         await self._reply_run(update, run)
 
 

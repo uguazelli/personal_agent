@@ -19,8 +19,11 @@ from email.utils import parsedate_to_datetime
 from typing import Any
 
 from personal_agent.config.settings import Settings
-from personal_agent.integrations.base import EmailClient, EmailMessage
-from personal_agent.integrations.unconfigured import UnconfiguredEmailClient
+from personal_agent.integrations.base import (
+    EmailClient,
+    EmailMessage,
+    UnconfiguredEmailClient,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -50,12 +53,12 @@ class ImapEmailClient:
         self.lookback_days = max(1, int(lookback_days))
         self.timeout = timeout
 
-    def list_unread(self) -> list[EmailMessage]:
-        """Connect read-only and fetch recent emails (read + unread) within lookback_days.
+    def list_recent(self) -> list[EmailMessage]:
+        """Connect read-only and fetch recent emails within lookback_days.
 
         Deduplication is handled downstream by SQLite (`notified_emails`), so
-        scanning both read and unread recent messages prevents missing job leads
-        that you already opened on your phone before the scheduled check runs.
+        scanning recent messages prevents missing job leads that you already
+        opened on your phone before the scheduled check runs.
         """
         since_date = (datetime.now(UTC) - timedelta(days=self.lookback_days)).strftime(
             "%d-%b-%Y"
@@ -76,18 +79,13 @@ class ImapEmailClient:
             # Keep the most recent messages to bound latency and LLM cost.
             for uid_bytes in uids[-MAX_FETCH_MESSAGES:]:
                 uid_str = uid_bytes.decode("ascii", errors="ignore").strip()
-                fetch_status, msg_data = conn.uid("fetch", uid_str, "(FLAGS BODY.PEEK[])")
+                fetch_status, msg_data = conn.uid("fetch", uid_str, "(BODY.PEEK[])")
                 if fetch_status != "OK" or not msg_data:
                     continue
                 raw_bytes = _extract_raw_message_bytes(msg_data)
                 if raw_bytes is None:
                     continue
-                is_read = _extract_seen_flag(msg_data)
-                parsed = _parse_mime_message(
-                    raw_bytes,
-                    fallback_id=f"imap-{uid_str}",
-                    is_read=is_read,
-                )
+                parsed = _parse_mime_message(raw_bytes, fallback_id=f"imap-{uid_str}")
                 messages.append(parsed)
 
         return messages
@@ -113,15 +111,6 @@ def _extract_raw_message_bytes(msg_data: list[Any]) -> bytes | None:
         if isinstance(part, tuple) and len(part) >= 2 and isinstance(part[1], (bytes, bytearray)):
             return bytes(part[1])
     return None
-
-
-def _extract_seen_flag(msg_data: list[Any]) -> bool:
-    """Return True if the IMAP FETCH response header includes the `\\Seen` flag."""
-    for part in msg_data:
-        if isinstance(part, tuple) and part and isinstance(part[0], (bytes, bytearray)):
-            if b"\\Seen" in part[0]:
-                return True
-    return False
 
 
 def _decode_header_value(raw: str | None) -> str:
@@ -180,7 +169,6 @@ def _parse_mime_message(
     raw_bytes: bytes,
     *,
     fallback_id: str,
-    is_read: bool = False,
 ) -> EmailMessage:
     """Parse raw RFC 822 email bytes into an `EmailMessage` model."""
     msg = email.message_from_bytes(raw_bytes)
@@ -199,5 +187,4 @@ def _parse_mime_message(
         subject=subject,
         body=body,
         received_at=received_at,
-        is_read=is_read,
     )

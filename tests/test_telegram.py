@@ -12,15 +12,15 @@ from personal_agent.config.settings import Settings, parse_allowed_user_ids
 from personal_agent.telegram_bot import TELEGRAM_COMMANDS, TelegramBotService
 
 
-class FakeRunner:
-    """Minimal in-memory runner stub for Telegram tests."""
+class FakeGraph:
+    """Minimal in-memory compiled-graph stub for Telegram tests."""
 
     def __init__(self, *, should_notify: bool = True) -> None:
-        self.calls: list[tuple[str, str]] = []
+        self.calls = 0
         self.should_notify = should_notify
 
-    async def run_watch(self, *, source: str = "user") -> dict[str, Any]:
-        self.calls.append(("run_watch", source))
+    async def ainvoke(self, _state: dict[str, Any]) -> dict[str, Any]:
+        self.calls += 1
         opportunities = (
             [
                 {
@@ -36,7 +36,6 @@ class FakeRunner:
             else []
         )
         return {
-            "source": source,
             "should_notify": self.should_notify,
             "opportunities": opportunities,
             "assistant_message": "Checked inbox; no new opportunities.",
@@ -49,7 +48,7 @@ def _make_settings(tmp_path: Path, *, allowed_user_ids: str = "") -> Settings:
         telegram_enabled=False,
         telegram_bot_token="123456:env-secret-token",
         telegram_allowed_user_ids=allowed_user_ids,
-        sqlite_db_path=str(tmp_path / "checkpoints.db"),
+        sqlite_db_path=str(tmp_path / "notified_emails.db"),
     )
 
 
@@ -65,12 +64,12 @@ async def test_telegram_allowlist_and_scan_job_emails_command(tmp_path: Path) ->
     assert [cmd for cmd, _ in TELEGRAM_COMMANDS] == ["scan_job_emails", "help"]
 
     # Empty allowlist fails closed.
-    empty_bot = TelegramBotService(runner=FakeRunner(), settings=_make_settings(tmp_path))
+    empty_bot = TelegramBotService(graph=FakeGraph(), settings=_make_settings(tmp_path))
     assert empty_bot._is_authorized(42) is False
 
-    runner = FakeRunner(should_notify=True)
+    graph = FakeGraph(should_notify=True)
     bot = TelegramBotService(
-        runner=runner,
+        graph=graph,
         settings=_make_settings(tmp_path, allowed_user_ids="42"),
     )
     assert bot._is_authorized(42) is True
@@ -82,7 +81,7 @@ async def test_telegram_allowlist_and_scan_job_emails_command(tmp_path: Path) ->
         async def reply_text(self, text: str, parse_mode: str | None = None) -> None:
             replies.append((text, parse_mode))
 
-    # Unauthorized user rejected without calling runner.
+    # Unauthorized user rejected without calling graph.
     unauth_update = SimpleNamespace(
         effective_user=SimpleNamespace(id=99),
         effective_message=FakeMessage(),
@@ -91,7 +90,7 @@ async def test_telegram_allowlist_and_scan_job_emails_command(tmp_path: Path) ->
     assert replies[-1][0].startswith("Unauthorized.")
     await bot._cmd_scan_job_emails(unauth_update, None)
     assert replies[-1] == ("Unauthorized.", None)
-    assert runner.calls == []
+    assert graph.calls == 0
 
     # Authorized user sees the command list in /help.
     auth_update = SimpleNamespace(
@@ -105,7 +104,7 @@ async def test_telegram_allowlist_and_scan_job_emails_command(tmp_path: Path) ->
 
     # Authorized user triggers email_job_watch and receives HTML alert.
     await bot._cmd_scan_job_emails(auth_update, None)
-    assert runner.calls == [("run_watch", "telegram")]
+    assert graph.calls == 1
     text, parse_mode = replies[-1]
     assert parse_mode == "HTML"
     assert "Senior AI Engineer" in text
@@ -121,7 +120,7 @@ async def test_telegram_notify_run_silent_when_empty(tmp_path: Path) -> None:
             sent.append(kwargs)
 
     bot = TelegramBotService(
-        runner=FakeRunner(),
+        graph=FakeGraph(),
         settings=_make_settings(tmp_path, allowed_user_ids="42"),
     )
     bot._running = True

@@ -23,15 +23,11 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # LLM provider credentials
+    # OpenRouter API key (used for role-based model routing in config/models.yaml)
     openrouter_api_key: str = ""
-    google_api_key: str = ""
-    anthropic_api_key: str = ""
-    openai_api_key: str = ""
-    ollama_base_url: str = "http://localhost:11434"
 
     # Persistence and configuration file paths
-    sqlite_db_path: str = "data/checkpoints.db"
+    sqlite_db_path: str = "data/notified_emails.db"
     models_config_path: str = "config/models.yaml"
     profile_config_path: str = "config/profile.yaml"
 
@@ -43,9 +39,6 @@ class Settings(BaseSettings):
     telegram_enabled: bool = False
     telegram_bot_token: str = ""
     telegram_allowed_user_ids: str = ""
-
-    # Optional webhook token for POST /api/webhooks/{task}
-    webhook_secret: str = ""
 
     # Optional IMAP email reader settings (for real inbox checks)
     imap_host: str = ""
@@ -84,13 +77,18 @@ def parse_allowed_user_ids(raw: str) -> tuple[int, ...]:
 
 
 def load_profile(path: str | Path | None = None) -> dict[str, Any]:
-    """Load the user profile YAML defensively, returning sensible defaults."""
+    """Load the nested user profile YAML, falling back to clean defaults."""
     default_profile: dict[str, Any] = {
-        "name": "Developer",
-        "summary": "Software engineer seeking relevant engineering roles.",
-        "target_roles": [],
-        "skills": [],
-        "preferred_locations": [],
+        "user": {
+            "name": "Developer",
+            "title": "",
+            "summary": "Software engineer seeking relevant engineering roles.",
+        },
+        "job_preferences": {
+            "target_roles": [],
+            "skills": [],
+            "preferred_locations": [],
+        },
     }
     if not path:
         return default_profile
@@ -103,6 +101,14 @@ def load_profile(path: str | Path | None = None) -> dict[str, Any]:
     if not isinstance(raw, dict):
         return default_profile
 
-    merged = dict(default_profile)
-    merged.update(raw)
+    merged: dict[str, Any] = {}
+    for key in set(default_profile) | set(raw):
+        default_val = default_profile.get(key)
+        raw_val = raw.get(key)
+        if isinstance(default_val, dict) and isinstance(raw_val, dict):
+            merged[key] = {**default_val, **raw_val}
+        elif key in raw:
+            merged[key] = raw_val
+        else:
+            merged[key] = dict(default_val) if isinstance(default_val, dict) else default_val
     return merged
