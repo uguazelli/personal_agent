@@ -10,7 +10,7 @@ import pytest
 
 from personal_agent.config.runtime import RuntimeConfigStore, parse_allowed_user_ids
 from personal_agent.config.settings import Settings
-from personal_agent.telegram_bot import TelegramBotService
+from personal_agent.telegram_bot import TELEGRAM_COMMANDS, TelegramBotService
 
 
 class FakeRunner:
@@ -93,7 +93,9 @@ def test_runtime_config_store_write_only_secrets(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_telegram_allowlist_and_watch_command(tmp_path: Path) -> None:
+async def test_telegram_allowlist_and_scan_job_emails_command(tmp_path: Path) -> None:
+    assert [cmd for cmd, _ in TELEGRAM_COMMANDS] == ["scan_job_emails", "help"]
+
     settings = _make_settings(tmp_path)
     runtime_store = RuntimeConfigStore(settings.runtime_config_path)
     runner = FakeRunner(should_notify=True)
@@ -120,16 +122,24 @@ async def test_telegram_allowlist_and_watch_command(tmp_path: Path) -> None:
         effective_user=SimpleNamespace(id=99),
         effective_message=FakeMessage(),
     )
-    await bot._cmd_watch(unauth_update, None)
+    await bot._cmd_help(unauth_update, None)
+    assert replies[-1][0].startswith("Unauthorized.")
+    await bot._cmd_scan_job_emails(unauth_update, None)
     assert replies[-1] == ("Unauthorized.", None)
     assert runner.calls == []
 
-    # Authorized user triggers email_job_watch and receives HTML alert.
+    # Authorized user sees the command list in /help.
     auth_update = SimpleNamespace(
         effective_user=SimpleNamespace(id=42),
         effective_message=FakeMessage(),
     )
-    await bot._cmd_watch(auth_update, None)
+    await bot._cmd_help(auth_update, None)
+    help_text, _ = replies[-1]
+    assert "/scan_job_emails" in help_text
+    assert "/help" in help_text
+
+    # Authorized user triggers email_job_watch and receives HTML alert.
+    await bot._cmd_scan_job_emails(auth_update, None)
     assert runner.calls == [("trigger_scheduled", "email_job_watch")]
     text, parse_mode = replies[-1]
     assert parse_mode == "HTML"

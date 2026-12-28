@@ -5,7 +5,7 @@ A focused **LangGraph Email Job Opportunity Watcher** running strictly inside **
 - Cost-aware deduplication in SQLite (`notified_emails`) — skips the LLM when no unseen emails exist
 - Multi-model routing via **OpenRouter** (`config/models.yaml`, `triage` role)
 - Scheduled 3x/day checks via APScheduler (`0 7,11,16 * * *`)
-- Silent-when-empty **Telegram** HTML alerts (`/watch` + fail-closed allowlist)
+- Silent-when-empty **Telegram** HTML alerts (`/scan_job_emails` + fail-closed allowlist)
 - FastAPI JSON API & **LangGraph Studio** via `langgraph dev` (port `2024`)
 
 ## Quick Start (Docker Compose Only)

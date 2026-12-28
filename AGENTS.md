@@ -8,7 +8,7 @@ A focused **LangGraph Email Job Opportunity Watcher** built primarily for **lear
 - SQLite checkpointing (`AsyncSqliteSaver`) & `notified_emails` deduplication
 - Multi-model routing via **OpenRouter** (role-based config in `config/models.yaml`)
 - Scheduled 3x/day runs via APScheduler (`0 7,11,16 * * *`)
-- Silent-when-empty **Telegram** HTML alerts (`/watch` + fail-closed allowlist)
+- Silent-when-empty **Telegram** HTML alerts (`/scan_job_emails` + fail-closed allowlist)
 - FastAPI JSON API & LangGraph Studio UI on port `2024`
 
 ## Non-Negotiable Rules
@@ -70,7 +70,7 @@ If a spec does not change the standard, explicitly write `Skill Impact: None` in
   - `studio.py` — `langgraph dev` entrypoint exporting `email_job_watch_graph` without a custom checkpointer (referenced by `langgraph.json`)
   - `runner.py` — async SQLite checkpointer, `notified_emails` deduplication & `AgentRunner`
   - `scheduler.py` — APScheduler cron job (`email_job_watch_3x`: daily 07:00, 11:00, 16:00) with silent-when-empty notification guard
-  - `telegram_bot.py` — Telegram long-polling entry point (fail-closed allowlist, `/watch` command, rich HTML job alerts)
+  - `telegram_bot.py` — Telegram long-polling entry point (fail-closed allowlist, `/scan_job_emails` command, `/` menu registration, rich HTML job alerts)
   - `config/` — typed `.env` settings, `runtime.py` (`data/runtime_config.json` write-only overrides), profile loader & multi-model LLM factory
   - `integrations/` — read-only `EmailClient` `Protocol`, `UnconfiguredEmailClient`, and `ImapEmailClient` (`imap_email.py`)
   - `graphs/email_job_watch/` — 2-file graph (`nodes.py` + `graph.py`) with inlined `JOB_WATCH_PROMPT`

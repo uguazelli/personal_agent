@@ -24,6 +24,11 @@ logger = logging.getLogger(__name__)
 
 TELEGRAM_MAX_LEN = 4000
 
+TELEGRAM_COMMANDS: tuple[tuple[str, str], ...] = (
+    ("scan_job_emails", "Scan recent emails for job opportunities"),
+    ("help", "Show available commands"),
+)
+
 
 class TelegramBotService:
     """Manages a `python-telegram-bot` polling bot tied to `AgentRunner`."""
@@ -72,13 +77,22 @@ class TelegramBotService:
             return
 
         try:
+            from telegram import BotCommand
             from telegram.ext import Application, CommandHandler
 
             application = Application.builder().token(cfg.telegram_bot_token).build()
             application.add_handler(CommandHandler(["start", "help"], self._cmd_help))
-            application.add_handler(CommandHandler("watch", self._cmd_watch))
+            application.add_handler(
+                CommandHandler("scan_job_emails", self._cmd_scan_job_emails)
+            )
 
             await application.initialize()
+            try:
+                await application.bot.set_my_commands(
+                    [BotCommand(cmd, desc) for cmd, desc in TELEGRAM_COMMANDS]
+                )
+            except Exception:
+                logger.warning("Failed to register Telegram command menu", exc_info=True)
             await application.start()
             await application.updater.start_polling(drop_pending_updates=True)
 
@@ -173,16 +187,16 @@ class TelegramBotService:
                 f"Unauthorized. Your Telegram user ID is {user_id}."
             )
             return
+        commands_text = "\n".join(f"/{cmd} — {desc}" for cmd, desc in TELEGRAM_COMMANDS)
         await update.effective_message.reply_text(
             "Personal Agent (Email Job Watch) is ready.\n\n"
             "Commands:\n"
-            "/watch — Scan recent emails for job opportunities\n"
-            "/help — Show this message\n\n"
+            f"{commands_text}\n\n"
             "Automatic alerts run 3x/day (07:00, 11:00, 16:00) and stay silent "
             "when no new job opportunities are found."
         )
 
-    async def _cmd_watch(self, update: Any, _context: Any) -> None:
+    async def _cmd_scan_job_emails(self, update: Any, _context: Any) -> None:
         user_id = update.effective_user.id if update.effective_user else None
         if not self._is_authorized(user_id):
             await update.effective_message.reply_text("Unauthorized.")

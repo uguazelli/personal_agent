@@ -81,7 +81,7 @@ START -> fetch_unread -> filter_seen -> classify_opportunities
 
 **Concept:** One compiled graph powers three entry points:
 - **APScheduler** (`email_job_watch_3x`: daily 07:00, 11:00, 16:00)
-- **Telegram** (`/watch` on demand + silent-when-empty HTML alerts)
+- **Telegram** (`/scan_job_emails` on demand + silent-when-empty HTML alerts)
 - **FastAPI / LangGraph Studio** (`POST /api/trigger/email_job_watch`, `GET /api/runs`, and visual graph debugging on port `2024`)
 
 **Hands-on exercises:**
@@ -89,7 +89,7 @@ START -> fetch_unread -> filter_seen -> classify_opportunities
 2. Open LangGraph Studio at `https://smith.langchain.com/studio/?baseUrl=http://127.0.0.1:2024`
    and inspect the `email_job_watch` graph step by step.
 3. Trigger `POST http://127.0.0.1:8000/api/trigger/email_job_watch` or run
-   `/watch` in Telegram, then trigger it again to watch `notified_emails`
+   `/scan_job_emails` in Telegram, then trigger it again to watch `notified_emails`
    deduplication skip the LLM call.
 4. Read [integrations.md](./integrations.md) when you're ready to swap in a
    different email source or expand into new graphs later.
